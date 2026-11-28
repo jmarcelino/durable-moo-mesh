@@ -15,13 +15,18 @@
   ],
   "durable_objects": {
     "bindings": [
-      { "name": "GAME_WORLD", "class_name": "GameWorld" }
+      { "name": "GAME_WORLD", "class_name": "GameWorld" },
+      { "name": "NUTS_WORLD", "class_name": "NutsDurableObject" }
     ]
   },
   "migrations": [
     {
       "tag": "v1",
       "new_sqlite_classes": ["GameWorld"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["NutsDurableObject"]
     }
   ],
   "observability": { "enabled": true, "traces": { "enabled": true } }

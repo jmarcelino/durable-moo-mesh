@@ -1,4 +1,7 @@
 Makefile
+!/nuts-wasm/Makefile
+/nuts-wasm/.emcache/
+/nuts-wasm/dist/test_native
 autom4te.cache
 clean-keeps-keywords
 clean-keeps-moo

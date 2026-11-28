@@ -195,3 +195,13 @@ or replaced by Worker-hosted equivalents. Active TCP and browser sessions do not
 restarts/deployments may disconnect players, who can reconnect to the persisted
 world. Full-world snapshots after each mutation favor correctness over
 throughput. This remains a prototype, not a hardened public service.
+
+## `durable-nuts` (`nuts` branch)
+
+The `nuts` branch adds **Neil's Unix Talk Server (NUTS 3.3.3)** compiled to standalone WebAssembly (`nuts-wasm/dist/nuts.wasm`) inside a companion `NutsDurableObject`, bridged to off-grid **868MHz MeshCore LoRa** nodes (**RAK4631 + Microchip ATECC608A** ECDSA P-256 hardware authentication) alongside a 1996 VT100/CRT web terminal at `/nuts`.
+
+- **Web CRT Terminal:** `/nuts` (`web/nuts.html` + `web/nuts-crt.js`) with NUTS tilde color rendering, live MeshCore **Radio Monitor**, synthesized WebAudio 1-bit squelch chirps, and modular `TransportAdapter` ready for `completely-nuts`.
+- **Worker Endpoints:** `GET /nuts/ws` (browser / raw byte stream), `GET /nuts/mesh` (ATECC608A P-256 challenge-response gateway), `GET /nuts/status`.
+- **Firmware & Bridge:** Zero-heap C++17 RAK4631 + ATECC608A signer (`meshcore/rak4631_ecc/`) and USB serial-to-WebSocket bridge (`meshcore/bridge/`).
+
+See [README.nuts.md](README.nuts.md) for the full architecture, 1990s Portuguese RCCN/IST/LNEC/UA historical context, WASM build instructions, ATECC608A Slot 0 provisioning, and MeshCore wiring guide.

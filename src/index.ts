@@ -4,6 +4,7 @@ import { TelnetLines } from "./telnet";
 import { WebSocketSession } from "./websocket-session";
 import { secureAssetResponse, validateWebSocketRequest } from "./http";
 import type { SessionSocket } from "./session-socket";
+export { NutsDurableObject } from "./nuts/durable-object";
 
 import seedDatabase from "../lambdamoo/LambdaCore-17May04.db";
 import mooModule from "../lambdamoo/dist/lambdamoo.wasm";
@@ -287,6 +288,17 @@ export default {
     if (url.pathname === "/ws") {
       const invalid = validateWebSocketRequest(request);
       return invalid ?? env.GAME_WORLD.getByName("default").fetch(request);
+    }
+    if (url.pathname === "/nuts/ws") {
+      const invalid = validateWebSocketRequest(request);
+      return invalid ?? env.NUTS_WORLD.getByName("default").fetch(request);
+    }
+    if (url.pathname === "/nuts/mesh" || url.pathname === "/nuts/status") {
+      return env.NUTS_WORLD.getByName("default").fetch(request);
+    }
+    if (url.pathname === "/nuts/") {
+      const pageUrl = new URL("/nuts", request.url);
+      return secureAssetResponse(await env.ASSETS.fetch(new Request(pageUrl, request)));
     }
     if (url.pathname === "/healthz") return new Response("LambdaMOO TCP ingress is ready.");
     return secureAssetResponse(await env.ASSETS.fetch(request));

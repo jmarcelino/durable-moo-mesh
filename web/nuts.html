@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="description" content="durable-nuts: NUTS 3.3.3 talker in WebAssembly on Cloudflare Durable Objects, bridged to 868MHz MeshCore LoRa radios with ATECC608A hardware authentication.">
+    <title>durable-nuts // RCCN 1996 VT100 Terminal</title>
+    <link rel="stylesheet" href="/nuts-crt.css">
+    <script type="module" src="/nuts-crt.js"></script>
+  </head>
+  <body data-phosphor="green">
+    <div class="crt-shell">
+      <header class="crt-header">
+        <div class="brand">
+          <div class="brand-badge">RCCN // FCCN 1996</div>
+          <h1>durable-nuts <span class="ver">NUTS 3.3.3-wasm</span></h1>
+          <p class="subtitle">Neil's Unix Talk Server &middot; IST / LNEC / UA / 868MHz MeshCore LoRa</p>
+        </div>
+        <div class="header-controls">
+          <a class="nav-pill" href="/">Durable MOO</a>
+          <label class="control-group" for="phosphor-select">
+            <span>CRT</span>
+            <select id="phosphor-select" aria-label="CRT phosphor color">
+              <option value="green" selected>P31 Green</option>
+              <option value="amber">P3 Amber</option>
+              <option value="white">SunOS White</option>
+            </select>
+          </label>
+          <label class="control-group" for="transport-select">
+            <span>LINK</span>
+            <select id="transport-select" aria-label="Byte stream transport">
+              <option value="websocket" selected>WS /nuts/ws</option>
+              <option value="v34-audioworklet" disabled>V.34 AudioWorklet (completely-nuts)</option>
+            </select>
+          </label>
+          <button id="connect-btn" type="button" class="crt-btn">Connect</button>
+        </div>
+      </header>
+
+      <!-- MeshCore 868MHz LoRa Radio Monitor Status Bar -->
+      <section class="radio-monitor" aria-label="MeshCore LoRa Radio Monitor">
+        <div class="radio-monitor-head">
+          <div class="radio-link-status">
+            <span id="radio-led" class="led" data-state="standby" aria-hidden="true"></span>
+            <span class="radio-title">RADIO MONITOR</span>
+            <span id="radio-gw-label" class="radio-badge">868.1MHz EU868 &middot; STANDBY</span>
+            <span id="radio-event-ticker" class="radio-ticker">Listening for ATECC608A hardware-signed frames…</span>
+          </div>
+          <div class="radio-audio-controls">
+            <button id="audio-toggle-btn" type="button" class="crt-btn crt-btn-small" aria-pressed="true">
+              Squelch Audio: ON
+            </button>
+            <button id="audio-test-btn" type="button" class="crt-btn crt-btn-small">
+              Test Chirp
+            </button>
+          </div>
+        </div>
+        <div id="radio-nodes" class="radio-nodes" aria-live="polite">
+          <span class="radio-empty">No MeshCore LoRa nodes active on /nuts/mesh.</span>
+        </div>
+      </section>
+
+      <!-- Authentic 1996 VT100 CRT Bezel -->
+      <main class="crt-bezel" aria-label="NUTS 3.3.3 VT100 Terminal">
+        <div class="crt-status-strip">
+          <span id="conn-status">DISCONNECTED</span>
+          <span>VT100 &middot; 80x24 &middot; TILDE-ANSI</span>
+          <span id="transport-label">WebSocketTransport</span>
+        </div>
+
+        <div class="crt-screen">
+          <div class="crt-scanlines" aria-hidden="true"></div>
+          <div id="crt-output" class="crt-output" role="log" aria-live="polite" aria-relevant="additions" tabindex="0"></div>
+          <form id="crt-form" class="crt-input-row" autocomplete="off">
+            <span class="crt-prompt" aria-hidden="true">&gt;</span>
+            <input
+              id="crt-input"
+              type="text"
+              spellcheck="false"
+              autocapitalize="off"
+              autocorrect="off"
+              autocomplete="off"
+              placeholder="Type a NUTS username or .help (Enter to send)…"
+              aria-label="NUTS talker command input"
+              disabled
+            >
+            <button id="crt-send" type="submit" class="crt-btn crt-btn-small" disabled>TX</button>
+          </form>
+        </div>
+
+        <div class="quick-bar" aria-label="Quick RCCN rooms and NUTS commands">
+          <span class="quick-label">RCCN:</span>
+          <button type="button" class="quick-cmd" data-cmd=".go rccn">.go rccn</button>
+          <button type="button" class="quick-cmd" data-cmd=".go ist">.go ist</button>
+          <button type="button" class="quick-cmd" data-cmd=".go ua">.go ua</button>
+          <button type="button" class="quick-cmd" data-cmd=".go lnec">.go lnec</button>
+          <button type="button" class="quick-cmd" data-cmd=".go radio">.go radio</button>
+          <span class="quick-sep" aria-hidden="true">|</span>
+          <button type="button" class="quick-cmd" data-cmd=".who">.who</button>
+          <button type="button" class="quick-cmd" data-cmd=".map">.map</button>
+          <button type="button" class="quick-cmd" data-cmd=".look">.look</button>
+          <button type="button" class="quick-cmd" data-cmd=".rmail">.rmail</button>
+          <button type="button" class="quick-cmd" data-cmd=".read">.read</button>
+          <button type="button" class="quick-cmd" data-cmd=".help">.help</button>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>
