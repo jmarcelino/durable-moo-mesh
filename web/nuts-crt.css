@@ -673,11 +673,24 @@ body[data-mode="win31"] .ansi-reverse { background: #c0c0c0; color: #000000; }
   }
 }
 
+@media (max-width: 780px) {
+  .crt-viewport {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .crt-columns {
+    width: calc(80ch + 1px);
+    max-width: none;
+    margin: 0;
+  }
+}
+
 @media (max-width: 640px) {
   .ciist-topbar { padding: 14px 14px 8px; }
   body[data-mode="ciist"] .stage { padding: 4px 10px 10px; }
   body[data-mode="ciist"] .vt220-bezel { padding: 14px 14px 12px; border-radius: 16px; }
   body[data-mode="ciist"] .vt220-recess { padding: 8px; border-radius: 14px; }
-  .crt-viewport { padding: 12px 14px; font-size: 15px; }
+  .crt-viewport { padding: 12px 14px; font-size: 14px; }
   .dec-model { font-size: 15px; }
 }
