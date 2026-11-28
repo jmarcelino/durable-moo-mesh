@@ -10,11 +10,14 @@ import {
   parseCompanionSerialLine,
   parseHelloPayload,
 } from "../meshcore/bridge/serial-framing";
+import { readFileSync } from "node:fs";
 import {
+  AnsiStreamParser,
   TransportRegistry,
   nutsTildeToAnsi,
   parseAnsiSegments,
 } from "../web/nuts-crt.js";
+import { forcePcmuOnlySdp } from "../web/modem/sdp-pcmu.js";
 
 test("MeshCore MOO/NUTS binary frame codec round-trips HELLO, AUTH, and companion serial lines", () => {
   const pubkey = new Uint8Array(64);
@@ -63,4 +66,53 @@ test("CRT terminal parses NUTS tilde color codes into ANSI and exposes Transport
 
   assert.equal(typeof TransportRegistry.websocket, "function");
   assert.equal(typeof TransportRegistry["v34-audioworklet"], "function");
+  const modem = TransportRegistry["v34-audioworklet"]();
+  assert.equal(modem.name, "V34ModemAudioWorkletTransport");
+  assert.equal(modem.state, "disconnected");
+});
+
+test("WebModem SDP munging forces strict G.711 PCMU/8000 (PT 0) and strips Opus", () => {
+  const sampleSdp = [
+    "v=0",
+    "o=- 1 2 IN IP4 127.0.0.1",
+    "s=-",
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111 0 8",
+    "a=rtpmap:111 opus/48000/2",
+    "a=rtpmap:0 PCMU/8000",
+    "a=rtpmap:8 PCMA/8000",
+    "",
+  ].join("\r\n");
+
+  const munged = forcePcmuOnlySdp(sampleSdp);
+  assert.equal(munged.pcmuPayloadType, "0");
+  assert.match(munged.sdp, /m=audio 9 UDP\/TLS\/RTP\/SAVPF 0\r\n/);
+  assert.match(munged.sdp, /a=rtpmap:0 PCMU\/8000\r\n/);
+  assert.match(munged.sdp, /a=ptime:20\r\n/);
+  assert.ok(!munged.sdp.includes("opus"));
+  assert.ok(munged.strippedCodecs.some((c: string) => c.includes("opus")));
+});
+
+test("AnsiStreamParser handles CYBERIA.ans split into tiny modem-sized chunks without leaking SGR codes", () => {
+  const banner = readFileSync(new URL("../nuts-wasm/banners/CYBERIA.ans", import.meta.url), "utf8");
+  const whole = parseAnsiSegments(banner).map((s) => s.text).join("");
+
+  for (const chunkSize of [1, 3, 7, 19]) {
+    const parser = new AnsiStreamParser();
+    let streamedText = "";
+    let sawClear = false;
+    for (let i = 0; i < banner.length; i += chunkSize) {
+      const res = parser.push(banner.slice(i, i + chunkSize));
+      if (res.clear) {
+        sawClear = true;
+        streamedText = "";
+      }
+      for (const seg of res.segments) {
+        streamedText += seg.text;
+      }
+    }
+    assert.equal(sawClear, true, `chunkSize=${chunkSize} should detect ESC[2J`);
+    assert.equal(parser.pending, "", `chunkSize=${chunkSize} should leave no dangling pending bytes`);
+    assert.ok(!streamedText.includes("22;32;40m"), `chunkSize=${chunkSize} leaked raw SGR sequence`);
+    assert.equal(streamedText, whole.replace(/\r\n/g, "\n"), `chunkSize=${chunkSize} must match full banner`);
+  }
 });

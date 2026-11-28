@@ -13,6 +13,7 @@
     "check:worker": "wrangler deploy --dry-run",
     "deploy": "pnpm run build:wasm && pnpm run check && wrangler deploy",
     "dev": "sh dev.sh",
+    "modem-server": "node --experimental-strip-types modem-server/src/index.ts",
     "check:tcp": "node scripts/smoke-tcp.mjs",
     "check:browser": "playwright test",
     "types": "wrangler types"

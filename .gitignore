@@ -31,6 +31,8 @@ moo
 *.d
 /lambdamoo/a.wasm
 /node_modules/
+/modem-server/node_modules/
+/modem-server/.env
 /.wrangler/
 /.dev.vars*
 /.env*

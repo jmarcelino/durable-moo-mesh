@@ -16,10 +16,11 @@ export function secureAssetResponse(response: Response): Response {
   secured.headers.set("Content-Security-Policy", [
     "default-src 'none'",
     "script-src 'self' 'wasm-unsafe-eval'",
+    "worker-src 'self'",
     // Rioterm's DOM renderer sets per-cell inline styles.
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
-    "connect-src 'self'",
+    "connect-src 'self' ws: wss:",
     "img-src 'self' data:",
     "base-uri 'none'",
     "form-action 'none'",

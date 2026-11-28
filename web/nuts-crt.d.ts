@@ -8,6 +8,13 @@ export interface AnsiSegment {
 export function nutsTildeToAnsi(text: string): string;
 export function parseAnsiSegments(input: string): AnsiSegment[];
 
+export class AnsiStreamParser {
+  pending: string;
+  constructor();
+  reset(): void;
+  push(chunk: string): { clear: boolean; segments: AnsiSegment[] };
+}
+
 export class TransportAdapter {
   readonly name: string;
   state: string;
@@ -31,7 +38,7 @@ export class V34ModemAudioWorkletTransport extends TransportAdapter {
 
 export const TransportRegistry: Readonly<{
   websocket: () => WebSocketTransport;
-  "v34-audioworklet": () => V34ModemAudioWorkletTransport;
+  "v34-audioworklet": (options?: Record<string, unknown>) => V34ModemAudioWorkletTransport;
 }>;
 
 export class PacketRadioAudio {

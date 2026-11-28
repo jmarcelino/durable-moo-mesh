@@ -39,6 +39,7 @@ body[data-mode="ciist"] {
 
 body[data-mode="ciist"] .win31-trumpet,
 body[data-mode="ciist"] .win31-term-titlebar,
+body[data-mode="ciist"] .win31-modem-titlebar,
 body[data-mode="ciist"] .win31-menubar {
   display: none;
 }
@@ -154,6 +155,29 @@ body[data-mode="ciist"] .stage {
   align-items: center;
   justify-content: center;
   gap: 24px;
+}
+
+body[data-dialup="true"] .ciist-topbar,
+body[data-dialup="true"] .ciist-footer {
+  width: min(1340px, 100%);
+}
+
+body[data-dialup="true"] .connect-pill {
+  display: none;
+}
+
+body[data-mode="ciist"][data-dialup="true"] .stage {
+  width: min(1340px, 100%);
+  align-items: stretch;
+  justify-content: center;
+}
+
+body[data-mode="ciist"] .talker-pane {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
 }
 
 body[data-mode="ciist"] .terminal-chassis {
@@ -449,10 +473,361 @@ body[data-mode="win31"] .stage {
   margin: 0 auto;
   padding: 22px 20px 28px;
   flex: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+body[data-mode="win31"][data-dialup="true"] .stage {
+  width: min(1480px, 100%);
+}
+
+body[data-mode="win31"] .talker-pane {
+  flex: 1;
+  min-width: 0;
   display: grid;
   grid-template-columns: 356px minmax(0, 740px);
   gap: 18px;
   align-items: start;
+}
+
+body[data-mode="win31"][data-dialup="true"] .talker-pane {
+  grid-template-columns: minmax(0, 740px);
+}
+
+/* =========================================================================
+   WEBMODEM LEFT PANEL (Dial-up DSP Control & Telemetry — preserved verbatim)
+   ========================================================================= */
+
+.modem-panel {
+  display: none;
+  flex-direction: column;
+  width: 472px;
+  flex-shrink: 0;
+  background: #0c121b;
+  border: 1px solid #1b2c3d;
+  border-radius: 8px;
+  color: #d7f5e8;
+  font-family: "SFMono-Regular", "JetBrains Mono", "Cascadia Code", "Courier New", monospace;
+  font-size: 13px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.modem-panel-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: 12px;
+  gap: 10px;
+  min-height: 0;
+}
+
+body[data-mode="win31"] .modem-panel {
+  background: #c0c0c0;
+  border: 2px solid #000000;
+  border-radius: 0;
+  box-shadow:
+    inset 1px 1px 0 #ffffff,
+    inset -1px -1px 0 #808080,
+    3px 3px 0 rgba(0, 0, 0, 0.35);
+}
+
+body[data-mode="win31"] .modem-panel-body {
+  background: #0c121b;
+  margin: 3px;
+  border: 2px inset #808080;
+}
+
+body[data-mode="win31"] .modem-panel-header {
+  display: none;
+}
+
+body[data-dialup="true"] .modem-panel {
+  display: flex;
+}
+
+.modem-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #6f9486;
+  border-bottom: 1px solid #1b2c3d;
+  padding-bottom: 8px;
+}
+
+.modem-codec-pill {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  border: 1px solid #1c7c56;
+  color: #3ef0a5;
+  background: rgba(62, 240, 165, 0.08);
+}
+
+.modem-led-bank {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  background: #070c13;
+  border: 1px solid #1a2a3b;
+  border-radius: 5px;
+}
+
+.modem-led {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: #6f9486;
+}
+
+.modem-led span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1c2733;
+  border: 1px solid #2b3e52;
+  transition: background 120ms, box-shadow 120ms;
+}
+
+.modem-led.on { color: #d7f5e8; }
+.modem-led.on span { background: #3ef0a5; box-shadow: 0 0 8px #3ef0a5; }
+.modem-led.amber span { background: #f5b942; box-shadow: 0 0 8px #f5b942; }
+
+.modem-controls-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.modem-dial-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.modem-dial-number-field { flex: 1; }
+
+.modem-pstn-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #d7f5e8;
+  padding-bottom: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.modem-webrtc-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.modem-hidden { display: none !important; }
+
+.modem-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.modem-field span {
+  font-size: 10px;
+  color: #6f9486;
+  text-transform: uppercase;
+}
+
+.modem-panel select,
+.modem-panel input[type="text"] {
+  background: #070c13;
+  color: #d7f5e8;
+  border: 1px solid #24384d;
+  border-radius: 5px;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  width: 100%;
+}
+
+.modem-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.modem-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 14px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: transform 80ms, opacity 120ms;
+}
+
+.modem-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.modem-btn-primary {
+  background: #3ef0a5;
+  color: #03150e;
+}
+
+.modem-btn-danger {
+  background: transparent;
+  border-color: #ff5b6e;
+  color: #ff5b6e;
+}
+
+.modem-speaker-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #d7f5e8;
+  margin-left: auto;
+  cursor: pointer;
+}
+
+#rng-volume {
+  width: 70px;
+  accent-color: #3ef0a5;
+}
+
+.modem-phase-strip {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+}
+
+.modem-phase-node {
+  text-align: center;
+  padding: 5px 1px;
+  font-size: 9px;
+  border-radius: 4px;
+  background: #080e16;
+  border: 1px solid #1b2b3b;
+  color: #6f9486;
+}
+
+.modem-phase-node.active {
+  background: rgba(245, 185, 66, 0.16);
+  border-color: #f5b942;
+  color: #f5b942;
+  font-weight: 700;
+}
+
+.modem-phase-node.done {
+  background: rgba(62, 240, 165, 0.14);
+  border-color: #3ef0a5;
+  color: #3ef0a5;
+}
+
+.modem-status-banner {
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: #060b10;
+  border: 1px solid #1e3345;
+  color: #3ef0a5;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.modem-scope-box {
+  position: relative;
+  border: 1px solid #1a2d3e;
+  border-radius: 6px;
+  background: #04080d;
+  overflow: hidden;
+}
+
+#scope-canvas {
+  display: block;
+  width: 100%;
+  height: 84px;
+}
+
+.modem-scope-overlay {
+  position: absolute;
+  bottom: 4px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: rgba(150, 235, 200, 0.78);
+  pointer-events: none;
+}
+
+.modem-metrics-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.modem-metric {
+  background: #080e16;
+  border: 1px solid #1a2a3b;
+  border-radius: 5px;
+  padding: 7px 9px;
+}
+
+.modem-metric-label {
+  font-size: 10px;
+  color: #6f9486;
+}
+
+.modem-metric-value {
+  font-size: 15px;
+  font-weight: 700;
+  color: #d7f5e8;
+  margin-top: 2px;
+}
+
+.modem-metric-sub {
+  font-size: 10px;
+  color: #57d1ff;
+  margin-top: 2px;
+}
+
+.modem-log-box {
+  flex: 1;
+  min-height: 120px;
+  max-height: 220px;
+  overflow-y: auto;
+  background: #04070b;
+  border: 1px solid #182736;
+  border-radius: 5px;
+  padding: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #8fd7b7;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 1180px) {
+  body[data-mode="ciist"][data-dialup="true"] .stage,
+  body[data-mode="win31"][data-dialup="true"] .stage {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .modem-panel {
+    width: min(100%, 780px);
+  }
 }
 
 .win31-window,
@@ -668,7 +1043,7 @@ body[data-mode="win31"] .bg-black   { background: #000000; }
 body[data-mode="win31"] .ansi-reverse { background: #c0c0c0; color: #000000; }
 
 @media (max-width: 960px) {
-  body[data-mode="win31"] .stage {
+  body[data-mode="win31"] .talker-pane {
     grid-template-columns: 1fr;
   }
 }
