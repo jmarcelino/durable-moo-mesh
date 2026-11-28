@@ -839,7 +839,7 @@ function initBrowserApp() {
       phyType: Number(selPhy?.value ?? 0),
       dialNumber,
       enablePstn: chkPstn ? chkPstn.checked : true,
-      signalingUrl: inpSigUrl?.value.trim() || "ws://localhost:8788/signal",
+      signalingUrl: inpSigUrl?.value.trim() || "wss://modembank.maneki.net/signal",
       forceRelay: chkForceRelay ? chkForceRelay.checked : false,
       speakerEnabled: chkSpeaker ? chkSpeaker.checked : true,
       volume: Number(rngVolume?.value ?? 35),

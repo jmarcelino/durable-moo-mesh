@@ -21,7 +21,7 @@ export class V34ModemAudioWorkletTransport {
       phyType: options.phyType ?? 0,    // 0=V.34, 1=V.17, 2=V.22bis, 3=V.90-PAM
       dialNumber: options.dialNumber ?? '218417000',
       enablePstn: options.enablePstn ?? true,
-      signalingUrl: options.signalingUrl ?? 'ws://localhost:8788/signal',
+      signalingUrl: options.signalingUrl ?? 'wss://modembank.maneki.net/signal',
       forceRelay: options.forceRelay ?? false,
       speakerEnabled: options.speakerEnabled ?? true,
       volume: options.volume ?? 35,
