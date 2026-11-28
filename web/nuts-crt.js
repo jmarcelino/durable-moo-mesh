@@ -1,12 +1,13 @@
 /**
- * durable-nuts :: 1996 VT100/CRT Terminal & MeshCore Radio Monitor
+ * durable-nuts :: Direct-Typing VT220 (CIIST Dungeon) & Windows 3.11 Client
  *
  * Modular architecture:
  *   1. NUTS 3.3.3 tilde color code (~OL, ~FR, ~FG, ...) + ANSI SGR parser
  *   2. TransportAdapter abstraction:
  *        - WebSocketTransport (active, connects to /nuts/ws)
  *        - V34ModemAudioWorkletTransport (clean extension point for completely-nuts)
- *   3. WebAudio 1-bit packet-radio squelch/chirp synthesizer for LoRa activity
+ *   3. WebAudio 1-bit packet-radio squelch/chirp synthesizer (shared with /radio)
+ *   4. Direct in-terminal keyboard & cursor controller (no separate input box)
  */
 
 // ---------------------------------------------------------------------------
@@ -67,13 +68,15 @@ export function nutsTildeToAnsi(text) {
 }
 
 /**
- * Parse text containing NUTS tilde codes and/or ANSI SGR escapes into styled segments.
+ * Parse text containing NUTS tilde codes and/or ANSI CSI escapes into styled segments.
+ * Supports SGR codes (including 1=bold/bright, 22=normal intensity) and strips non-SGR CSI
+ * like screen clear (\x1b[2J) and cursor home (\x1b[H).
  */
 export function parseAnsiSegments(input) {
   const ansiText = nutsTildeToAnsi(input);
   const state = { bold: false, underline: false, blink: false, reverse: false, fg: "", bg: "" };
   const segments = [];
-  const tokenRe = /\x1b\[([0-9;]*)m/g;
+  const tokenRe = /\x1b\[([0-9;]*)([A-Za-z])/g;
 
   const currentClasses = () => {
     const cls = [];
@@ -92,21 +95,28 @@ export function parseAnsiSegments(input) {
     if (match.index > lastIndex) {
       segments.push({ text: ansiText.slice(lastIndex, match.index), classes: currentClasses() });
     }
-    const params = match[1] === "" ? [0] : match[1].split(";").map((n) => Number.parseInt(n, 10));
-    for (const p of params) {
-      if (p === 0) {
-        state.bold = false;
-        state.underline = false;
-        state.blink = false;
-        state.reverse = false;
-        state.fg = "";
-        state.bg = "";
-      } else if (p === 1) state.bold = true;
-      else if (p === 4) state.underline = true;
-      else if (p === 5) state.blink = true;
-      else if (p === 7) state.reverse = true;
-      else if (FG_SGR_MAP[p]) state.fg = FG_SGR_MAP[p];
-      else if (BG_SGR_MAP[p]) state.bg = BG_SGR_MAP[p];
+    const finalChar = match[2];
+    if (finalChar === "m") {
+      const params = match[1] === "" ? [0] : match[1].split(";").map((n) => Number.parseInt(n, 10));
+      for (const p of params) {
+        if (p === 0) {
+          state.bold = false;
+          state.underline = false;
+          state.blink = false;
+          state.reverse = false;
+          state.fg = "";
+          state.bg = "";
+        } else if (p === 1) state.bold = true;
+        else if (p === 22) state.bold = false;
+        else if (p === 4) state.underline = true;
+        else if (p === 24) state.underline = false;
+        else if (p === 5) state.blink = true;
+        else if (p === 25) state.blink = false;
+        else if (p === 7) state.reverse = true;
+        else if (p === 27) state.reverse = false;
+        else if (FG_SGR_MAP[p]) state.fg = FG_SGR_MAP[p];
+        else if (BG_SGR_MAP[p]) state.bg = BG_SGR_MAP[p];
+      }
     }
     lastIndex = tokenRe.lastIndex;
   }
@@ -121,11 +131,6 @@ export function parseAnsiSegments(input) {
 // 2. Modular Byte-Stream TransportAdapter Layer
 // ---------------------------------------------------------------------------
 
-/**
- * Base TransportAdapter contract for durable-nuts byte streams.
- * Implementations pipe raw Uint8Array bytes between the CRT terminal and a
- * backend link (WebSocket now; V.34 AudioWorklet softmodem in completely-nuts).
- */
 export class TransportAdapter {
   constructor(name) {
     this.name = name;
@@ -175,14 +180,9 @@ export class TransportAdapter {
     throw new Error(`${this.name}.sendBytes() not implemented`);
   }
 
-  sendControl(_payload) {
-    // Optional for raw byte-only transports (such as V.34 AudioWorklet)
-  }
+  sendControl(_payload) {}
 }
 
-/**
- * Direct same-origin WebSocket byte-stream transport for /nuts/ws.
- */
 export class WebSocketTransport extends TransportAdapter {
   constructor(endpointPath = "/nuts/ws") {
     super("WebSocketTransport");
@@ -212,8 +212,7 @@ export class WebSocketTransport extends TransportAdapter {
         this._emitBytes(new Uint8Array(event.data));
       } else if (typeof event.data === "string") {
         try {
-          const parsed = JSON.parse(event.data);
-          this._emitControl(parsed);
+          this._emitControl(JSON.parse(event.data));
         } catch {
           this._emitBytes(new TextEncoder().encode(event.data));
         }
@@ -254,11 +253,6 @@ export class WebSocketTransport extends TransportAdapter {
   }
 }
 
-/**
- * Extension point for the upcoming `completely-nuts` branch:
- * Pipes raw async UART bytes modulated/demodulated via an in-browser V.34
- * AudioWorklet softmodem into /nuts/ws?raw=1.
- */
 export class V34ModemAudioWorkletTransport extends TransportAdapter {
   constructor(options = {}) {
     super("V34ModemAudioWorkletTransport");
@@ -284,7 +278,7 @@ export const TransportRegistry = Object.freeze({
 });
 
 // ---------------------------------------------------------------------------
-// 3. WebAudio 1-Bit Packet-Radio Squelch / Chirp Synthesizer
+// 3. WebAudio 1-Bit Packet-Radio Squelch / Chirp Synthesizer (used by /radio)
 // ---------------------------------------------------------------------------
 
 export class PacketRadioAudio {
@@ -297,12 +291,8 @@ export class PacketRadioAudio {
     if (!this.enabled || typeof window === "undefined") return;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
-    if (!this.ctx) {
-      this.ctx = new AudioCtx();
-    }
-    if (this.ctx.state === "suspended") {
-      void this.ctx.resume();
-    }
+    if (!this.ctx) this.ctx = new AudioCtx();
+    if (this.ctx.state === "suspended") void this.ctx.resume();
   }
 
   setEnabled(on) {
@@ -310,10 +300,6 @@ export class PacketRadioAudio {
     if (this.enabled) this.unlock();
   }
 
-  /**
-   * Synthesize a crisp 1-bit AFSK packet chirp + short squelch noise tail.
-   * @param {"tx" | "smail" | "join"} kind
-   */
   play(kind = "tx") {
     if (!this.enabled) return;
     this.unlock();
@@ -322,7 +308,7 @@ export class PacketRadioAudio {
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = "square"; // authentic 1-bit packet-radio timbre
+    osc.type = "square";
 
     const freqs =
       kind === "smail"
@@ -332,9 +318,7 @@ export class PacketRadioAudio {
           : [1200, 2200, 1200, 2200];
 
     const stepSec = 0.022;
-    freqs.forEach((f, idx) => {
-      osc.frequency.setValueAtTime(f, now + idx * stepSec);
-    });
+    freqs.forEach((f, idx) => osc.frequency.setValueAtTime(f, now + idx * stepSec));
 
     const toneEnd = now + freqs.length * stepSec;
     gain.gain.setValueAtTime(0.001, now);
@@ -347,13 +331,10 @@ export class PacketRadioAudio {
     osc.start(now);
     osc.stop(toneEnd + 0.025);
 
-    // Short 1-bit FM squelch tail burst (filtered noise)
     const tailLen = Math.floor(this.ctx.sampleRate * 0.04);
     const noiseBuf = this.ctx.createBuffer(1, tailLen, this.ctx.sampleRate);
     const data = noiseBuf.getChannelData(0);
-    for (let i = 0; i < tailLen; i++) {
-      data[i] = Math.random() > 0.5 ? 1 : -1;
-    }
+    for (let i = 0; i < tailLen; i++) data[i] = Math.random() > 0.5 ? 1 : -1;
     const noise = this.ctx.createBufferSource();
     noise.buffer = noiseBuf;
     const filter = this.ctx.createBiquadFilter();
@@ -373,39 +354,77 @@ export class PacketRadioAudio {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Browser Terminal Controller (only attaches when running in DOM)
+// 4. Direct In-Terminal VT220 / Windows 3.11 Controller
 // ---------------------------------------------------------------------------
 
 function initBrowserApp() {
-  const outputEl = document.getElementById("crt-output");
-  const formEl = document.getElementById("crt-form");
-  const inputEl = document.getElementById("crt-input");
-  const sendBtn = document.getElementById("crt-send");
+  const screenEl = document.getElementById("terminal");
+  const viewportEl = document.getElementById("crt-viewport");
+  const historyEl = document.getElementById("crt-history");
+  const beforeEl = document.getElementById("crt-input-before");
+  const cursorEl = document.getElementById("crt-cursor");
+  const afterEl = document.getElementById("crt-input-after");
+  const hiddenInput = document.getElementById("term-hidden-input");
   const connectBtn = document.getElementById("connect-btn");
-  const connStatusEl = document.getElementById("conn-status");
-  const transportLabelEl = document.getElementById("transport-label");
-  const phosphorSelect = document.getElementById("phosphor-select");
-  const radioLedEl = document.getElementById("radio-led");
-  const radioGwLabelEl = document.getElementById("radio-gw-label");
-  const radioTickerEl = document.getElementById("radio-event-ticker");
-  const radioNodesEl = document.getElementById("radio-nodes");
-  const audioToggleBtn = document.getElementById("audio-toggle-btn");
-  const audioTestBtn = document.getElementById("audio-test-btn");
+  const vt220Led = document.getElementById("vt220-led");
+  const footerStatus = document.getElementById("footer-status");
+  const winStatusText = document.getElementById("win-status-text");
+  const winMenuConn = document.getElementById("win-menu-conn");
+  const winMenuClear = document.getElementById("win-menu-clear");
+  const winMenuCiist = document.getElementById("win-menu-ciist");
+  const winIconTrumpet = document.getElementById("win-icon-trumpet");
+  const winIconCiist = document.getElementById("win-icon-ciist");
+  const winIconPing = document.getElementById("win-icon-ping");
+  const winIconVt100 = document.getElementById("win-icon-vt100");
+  const modeButtons = document.querySelectorAll("[data-set-mode]");
 
-  if (!outputEl || !formEl || !inputEl) return;
+  if (!screenEl || !viewportEl || !historyEl || !hiddenInput) return;
 
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
-  const radioAudio = new PacketRadioAudio();
   const transport = TransportRegistry.websocket();
 
-  const history = [];
-  let historyIdx = -1;
-  let maskNextInput = false;
-  let txLedTimer = null;
+  let buffer = "";
+  let caret = 0;
+  let maskInput = false;
+  let composing = false;
+  let pingSentAt = 0;
+  const cmdHistory = [];
+  let historyIdx = 0;
 
-  function appendCrtText(rawText) {
-    const normalized = rawText.replace(/\r\n/g, "\n");
+  const resetHiddenInput = () => {
+    hiddenInput.value = " ";
+    hiddenInput.setSelectionRange(1, 1);
+  };
+  resetHiddenInput();
+
+  function focusTerminal() {
+    if (window.getSelection()?.isCollapsed !== false) {
+      hiddenInput.focus({ preventScroll: true });
+    }
+  }
+
+  function renderInputLine() {
+    const shown = maskInput ? "*".repeat(buffer.length) : buffer;
+    const clamped = Math.max(0, Math.min(caret, shown.length));
+    beforeEl.textContent = shown.slice(0, clamped);
+    if (clamped < shown.length) {
+      cursorEl.textContent = shown[clamped];
+      afterEl.textContent = shown.slice(clamped + 1);
+    } else {
+      cursorEl.textContent = "\u00a0";
+      afterEl.textContent = "";
+    }
+    viewportEl.scrollTop = viewportEl.scrollHeight;
+  }
+
+  function appendOutput(rawText) {
+    let normalized = rawText.replace(/\r\n/g, "\n");
+    const clearIdx = normalized.lastIndexOf("\x1b[2J");
+    if (clearIdx !== -1) {
+      historyEl.textContent = "";
+      normalized = normalized.slice(clearIdx + 4).replace(/^\x1b\[H/, "");
+    }
     const frag = document.createDocumentFragment();
     for (const seg of parseAnsiSegments(normalized)) {
       if (seg.classes.length === 0) {
@@ -417,184 +436,238 @@ function initBrowserApp() {
         frag.appendChild(span);
       }
     }
-    outputEl.appendChild(frag);
-    outputEl.scrollTop = outputEl.scrollHeight;
+    historyEl.appendChild(frag);
+    viewportEl.scrollTop = viewportEl.scrollHeight;
 
-    // Mask password entry when NUTS prompts for password
     const tail = normalized.slice(-64).toLowerCase();
     if (tail.includes("password:")) {
-      maskNextInput = true;
-      inputEl.type = "password";
-    } else if (tail.trim().length > 0 && !tail.includes("password:")) {
-      maskNextInput = false;
-      inputEl.type = "text";
+      maskInput = true;
+    } else if (tail.trim().length > 0) {
+      maskInput = false;
     }
+    renderInputLine();
   }
 
-  function renderRadioStatus(payload) {
-    const nodes = Array.isArray(payload.nodes) ? payload.nodes : [];
-    const gwOnline = Boolean(payload.gatewayOnline) || nodes.length > 0;
-    const freq = payload.frequencyMhz ?? 868.1;
+  function submitLine() {
+    if (transport.state !== "connected") return;
+    const line = buffer;
+    const echoed = maskInput ? "*".repeat(line.length) : line;
+    buffer = "";
+    caret = 0;
+    appendOutput(`${echoed}\n`);
+    if (!maskInput && line.trim()) {
+      cmdHistory.push(line);
+      if (cmdHistory.length > 100) cmdHistory.shift();
+      historyIdx = cmdHistory.length;
+    }
+    maskInput = false;
+    transport.sendBytes(encoder.encode(line + "\n"));
+    renderInputLine();
+  }
 
-    radioLedEl.dataset.state = gwOnline ? "online" : "standby";
-    radioGwLabelEl.textContent = `${freq}MHz EU868 · ${gwOnline ? "GATEWAY ONLINE" : "STANDBY"} (${nodes.length} node${nodes.length === 1 ? "" : "s"})`;
+  function insertText(text) {
+    if (transport.state !== "connected") return;
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const piece = lines[i];
+      if (piece) {
+        buffer = buffer.slice(0, caret) + piece + buffer.slice(caret);
+        caret += piece.length;
+      }
+      if (i < lines.length - 1) submitLine();
+    }
+    renderInputLine();
+  }
 
-    radioNodesEl.textContent = "";
-    if (nodes.length === 0) {
-      const empty = document.createElement("span");
-      empty.className = "radio-empty";
-      empty.textContent = gwOnline
-        ? "Gateway connected on /nuts/mesh — awaiting ATECC608A node handshake…"
-        : "No MeshCore LoRa nodes active on /nuts/mesh.";
-      radioNodesEl.appendChild(empty);
+  function setMode(mode) {
+    const next = mode === "win31" ? "win31" : "ciist";
+    document.body.dataset.mode = next;
+    for (const btn of modeButtons) {
+      btn.setAttribute("aria-pressed", String(btn.getAttribute("data-set-mode") === next));
+    }
+    focusTerminal();
+  }
+
+  screenEl.addEventListener("pointerup", focusTerminal);
+  screenEl.addEventListener("focus", focusTerminal);
+
+  hiddenInput.addEventListener("keydown", (ev) => {
+    if (ev.isComposing || composing) return;
+    const ctrl = ev.ctrlKey && !ev.altKey && !ev.metaKey;
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "c" && !window.getSelection()?.isCollapsed) {
       return;
     }
 
-    for (const node of nodes) {
-      const chip = document.createElement("div");
-      chip.className = "node-chip";
-
-      const cs = document.createElement("span");
-      cs.className = "callsign";
-      cs.textContent = node.callsign;
-
-      const ecc = document.createElement("span");
-      ecc.className = "ecc-tag";
-      ecc.textContent = `ATECC608A:${String(node.pubkey_fp || "").slice(0, 8)}`;
-
-      const metrics = document.createElement("span");
-      metrics.className = "metric";
-      metrics.textContent = `RSSI ${node.rssi}dBm · SNR ${node.snr}dB · ${node.hops}h`;
-
-      const room = document.createElement("span");
-      room.className = "room-tag";
-      room.textContent = `[${node.room}]`;
-
-      chip.append(cs, ecc, metrics, room);
-      radioNodesEl.appendChild(chip);
+    let handled = true;
+    if (ev.key === "Enter") {
+      submitLine();
+    } else if (ev.key === "Backspace") {
+      if (caret > 0) {
+        buffer = buffer.slice(0, caret - 1) + buffer.slice(caret);
+        caret--;
+      }
+    } else if (ev.key === "Delete") {
+      if (caret < buffer.length) {
+        buffer = buffer.slice(0, caret) + buffer.slice(caret + 1);
+      }
+    } else if (ev.key === "ArrowLeft") {
+      caret = Math.max(0, caret - 1);
+    } else if (ev.key === "ArrowRight") {
+      caret = Math.min(buffer.length, caret + 1);
+    } else if (ev.key === "Home" || (ctrl && ev.key.toLowerCase() === "a")) {
+      caret = 0;
+    } else if (ev.key === "End" || (ctrl && ev.key.toLowerCase() === "e")) {
+      caret = buffer.length;
+    } else if (ctrl && ev.key.toLowerCase() === "u") {
+      buffer = buffer.slice(caret);
+      caret = 0;
+    } else if (ctrl && ev.key.toLowerCase() === "k") {
+      buffer = buffer.slice(0, caret);
+    } else if (ctrl && ev.key.toLowerCase() === "w") {
+      const before = buffer.slice(0, caret).replace(/\s+$/, "");
+      const cut = before.lastIndexOf(" ") + 1;
+      buffer = buffer.slice(0, cut) + buffer.slice(caret);
+      caret = cut;
+    } else if (ctrl && ev.key.toLowerCase() === "c") {
+      buffer = "";
+      caret = 0;
+      appendOutput("^C\n");
+    } else if (ctrl && ev.key.toLowerCase() === "l") {
+      historyEl.textContent = "";
+    } else if (ev.key === "ArrowUp") {
+      if (cmdHistory.length > 0 && historyIdx > 0) {
+        historyIdx--;
+        buffer = cmdHistory[historyIdx];
+        caret = buffer.length;
+      }
+    } else if (ev.key === "ArrowDown") {
+      if (historyIdx < cmdHistory.length - 1) {
+        historyIdx++;
+        buffer = cmdHistory[historyIdx];
+      } else {
+        historyIdx = cmdHistory.length;
+        buffer = "";
+      }
+      caret = buffer.length;
+    } else {
+      handled = false;
     }
-  }
 
-  function handleRadioEvent(event) {
-    if (txLedTimer) clearTimeout(txLedTimer);
-    radioLedEl.dataset.state = "tx";
-    txLedTimer = setTimeout(() => {
-      radioLedEl.dataset.state = "online";
-    }, 650);
-
-    if (event.kind === "smail") {
-      radioTickerEl.textContent = `SMAIL packet synced for ${event.callsign} (ATECC608A verified)`;
-      radioAudio.play("smail");
-    } else if (event.kind === "tx") {
-      radioTickerEl.textContent = `LoRa RX from ${event.callsign}: ${event.preview ?? ""}`;
-      radioAudio.play("tx");
-    } else if (event.kind === "join") {
-      radioTickerEl.textContent = `${event.callsign} authenticated via ATECC608A (${event.rssi ?? "?"}dBm, SNR ${event.snr ?? "?"}dB)`;
-      radioAudio.play("join");
-    } else if (event.kind === "leave") {
-      radioTickerEl.textContent = `${event.callsign} disconnected from MeshCore gateway`;
+    if (handled) {
+      ev.preventDefault();
+      resetHiddenInput();
+      renderInputLine();
     }
-  }
+  });
+
+  hiddenInput.addEventListener("paste", (ev) => {
+    ev.preventDefault();
+    insertText(ev.clipboardData?.getData("text/plain") ?? "");
+    resetHiddenInput();
+  });
+
+  const consumeHidden = () => {
+    const text = hiddenInput.value.startsWith(" ") ? hiddenInput.value.slice(1) : hiddenInput.value;
+    if (text) insertText(text);
+    resetHiddenInput();
+  };
+
+  hiddenInput.addEventListener("compositionstart", () => { composing = true; });
+  hiddenInput.addEventListener("compositionend", () => { composing = false; consumeHidden(); });
+  hiddenInput.addEventListener("input", (ev) => {
+    if (composing || ev.isComposing) return;
+    if (ev.inputType === "deleteContentBackward") {
+      if (caret > 0) {
+        buffer = buffer.slice(0, caret - 1) + buffer.slice(caret);
+        caret--;
+      }
+      resetHiddenInput();
+      renderInputLine();
+    } else {
+      consumeHidden();
+    }
+  });
 
   transport.onBytes((bytes) => {
-    appendCrtText(decoder.decode(bytes, { stream: true }));
+    appendOutput(decoder.decode(bytes, { stream: true }));
   });
 
   transport.onControl((msg) => {
     if (!msg || typeof msg !== "object") return;
-    if (msg.type === "radio_status") renderRadioStatus(msg);
-    else if (msg.type === "radio_event") handleRadioEvent(msg);
+    if (msg.type === "pong" && pingSentAt > 0) {
+      const rtt = Math.max(1, Math.round(performance.now() - pingSentAt));
+      pingSentAt = 0;
+      if (winStatusText) winStatusText.textContent = `PING reply: ${rtt}ms`;
+      appendOutput(`~FT[Trumpet PING] Reply from /nuts/ws: time=${rtt}ms~RS\n`);
+    }
   });
 
-  transport.onStateChange((state, detail) => {
+  transport.onStateChange((state) => {
     const isConnected = state === "connected";
-    connStatusEl.textContent = state.toUpperCase() + (detail ? ` (${detail})` : "");
-    transportLabelEl.textContent = transport.name;
-    inputEl.disabled = !isConnected;
-    sendBtn.disabled = !isConnected;
-    connectBtn.textContent = isConnected ? "Disconnect" : state === "connecting" ? "Connecting…" : "Connect";
-    connectBtn.disabled = state === "connecting";
+    if (vt220Led) vt220Led.dataset.state = state;
+    if (footerStatus) {
+      footerStatus.textContent = isConnected
+        ? "Connected to /nuts/ws"
+        : state === "connecting"
+          ? "Connecting…"
+          : "Disconnected";
+    }
+    if (winStatusText) {
+      winStatusText.textContent = isConnected ? "TCP Connected" : state === "connecting" ? "Dialing…" : "Offline";
+    }
+    if (connectBtn) {
+      connectBtn.textContent = isConnected ? "Disconnect" : state === "connecting" ? "Connecting…" : "Connect";
+      connectBtn.disabled = state === "connecting";
+    }
+    if (winMenuConn) {
+      winMenuConn.innerHTML = isConnected ? "<u>D</u>isconnect" : "<u>C</u>onnect";
+    }
 
     if (isConnected) {
-      inputEl.focus();
+      focusTerminal();
     } else if (state === "disconnected") {
-      appendCrtText("\n~FY[NO CARRIER — Click Connect to dial RCCN again.]~RS\n");
+      buffer = "";
+      caret = 0;
+      appendOutput("\n[Disconnected. Click Connect to reconnect.]\n");
     }
   });
 
-  function sendCommand(line) {
-    if (transport.state !== "connected") return;
-    radioAudio.unlock();
-    const echo = maskNextInput ? "*".repeat(Math.min(line.length, 16)) : line;
-    appendCrtText(`~FY>~RS ${echo}\n`);
-    if (!maskNextInput && line.trim()) {
-      history.push(line);
-      if (history.length > 100) history.shift();
-      historyIdx = history.length;
-    }
-    maskNextInput = false;
-    inputEl.type = "text";
-    transport.sendBytes(encoder.encode(line + "\n"));
-  }
-
-  formEl.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const line = inputEl.value;
-    inputEl.value = "";
-    sendCommand(line);
-  });
-
-  inputEl.addEventListener("keydown", (ev) => {
-    if (ev.key === "ArrowUp") {
-      if (history.length === 0) return;
-      ev.preventDefault();
-      historyIdx = Math.max(0, historyIdx - 1);
-      inputEl.value = history[historyIdx] ?? "";
-    } else if (ev.key === "ArrowDown") {
-      if (history.length === 0) return;
-      ev.preventDefault();
-      historyIdx = Math.min(history.length, historyIdx + 1);
-      inputEl.value = history[historyIdx] ?? "";
-    } else if (ev.ctrlKey && ev.key.toLowerCase() === "l") {
-      ev.preventDefault();
-      outputEl.textContent = "";
-    }
-  });
-
-  connectBtn.addEventListener("click", () => {
-    radioAudio.unlock();
+  function toggleConnection() {
     if (transport.state === "connected") transport.disconnect();
     else transport.connect();
-  });
-
-  phosphorSelect.addEventListener("change", () => {
-    document.body.dataset.phosphor = phosphorSelect.value;
-  });
-
-  audioToggleBtn.addEventListener("click", () => {
-    const next = !radioAudio.enabled;
-    radioAudio.setEnabled(next);
-    audioToggleBtn.setAttribute("aria-pressed", String(next));
-    audioToggleBtn.textContent = `Squelch Audio: ${next ? "ON" : "MUTED"}`;
-  });
-
-  audioTestBtn.addEventListener("click", () => {
-    radioAudio.setEnabled(true);
-    audioToggleBtn.setAttribute("aria-pressed", "true");
-    audioToggleBtn.textContent = "Squelch Audio: ON";
-    radioAudio.play("smail");
-  });
-
-  for (const btn of document.querySelectorAll(".quick-cmd")) {
-    btn.addEventListener("click", () => {
-      const cmd = btn.getAttribute("data-cmd");
-      if (cmd && transport.state === "connected") sendCommand(cmd);
-    });
   }
+
+  connectBtn?.addEventListener("click", toggleConnection);
+  winMenuConn?.addEventListener("click", toggleConnection);
+  winIconTrumpet?.addEventListener("click", () => {
+    if (transport.state !== "connected") transport.connect();
+    focusTerminal();
+  });
+
+  for (const btn of modeButtons) {
+    btn.addEventListener("click", () => setMode(btn.getAttribute("data-set-mode")));
+  }
+  winIconCiist?.addEventListener("click", () => setMode("ciist"));
+  winMenuCiist?.addEventListener("click", () => setMode("ciist"));
+  winIconVt100?.addEventListener("click", focusTerminal);
+
+  winMenuClear?.addEventListener("click", () => {
+    historyEl.textContent = "";
+    focusTerminal();
+  });
+
+  winIconPing?.addEventListener("click", () => {
+    if (transport.state !== "connected") {
+      if (winStatusText) winStatusText.textContent = "Connect first";
+      return;
+    }
+    pingSentAt = performance.now();
+    transport.sendControl({ type: "ping" });
+  });
 
   window.addEventListener("pagehide", () => transport.disconnect());
 
-  appendCrtText("~OL~FTATDT RCCN-1996.FCCN.PT:3333~RS\n~FYCONNECT 33600/V.34/ARQ -> /nuts/ws~RS\n\n");
+  renderInputLine();
   transport.connect();
 }
 

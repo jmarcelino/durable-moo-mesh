@@ -212,7 +212,26 @@ bun run bridge.ts --port /dev/tty.usbmodem14101 --baud 115200 --url wss://<your-
 
 ---
 
-## 4. `TransportAdapter` Extension Point (`completely-nuts`)
+## 4. Cross-World Bridge (LambdaMOO ↔ NUTS 3.3.3 ↔ MeshCore LoRa)
+
+`GameWorld` and `NutsDurableObject` communicate directly inside Cloudflare Workers via **Durable Object RPC** ([src/bridge.ts](src/bridge.ts)), uniting LambdaMOO (TCP `:7777` & `/ws`), NUTS 3.3.3 (`/nuts/ws`), and off-grid 868MHz MeshCore LoRa radios (`/nuts/mesh`):
+
+### From LambdaMOO (`/` or `telnet :7777`)
+- **`@nutswho`** — lists all online NUTS & ATECC608A-authenticated LoRa users and gateway status.
+- **`@radiowho`** — lists active MeshCore LoRa nodes with `.pubkey_fp`, RSSI, SNR, and hop count.
+- **`@nuts <message>`** — relays directly to NUTS's `ua` (*Aveiro MOO Bridge*) and `radio` (*Onda Curta*) rooms.
+- **`@radio <message>`** — relays directly to the `radio` room and every connected 868MHz LoRa node (auto-wrapped to 160 bytes).
+- **`@smail <user> <message>`** — queues a persistent NUTS `.smail` (delivered immediately if the recipient is online on LoRa, or on next ATECC608A reconnect).
+- **Ambient mirror:** regular MOO `say <msg>` / `"<msg>` speech automatically mirrors into NUTS's `ua` (*Aveiro — Ria & MOO Bridge*) room while executing normally in LambdaMOO.
+
+### From NUTS 3.3.3 (`/nuts`) & MeshCore LoRa (`/nuts/mesh`)
+- **`.moo <message>`** — relays directly to all connected LambdaMOO players from any NUTS room.
+- **`.moowho`** — lists currently connected LambdaMOO players (TCP and WebSocket).
+- **Automatic relay:** speaking (`say`/`.emote`) or joining/leaving in `ua` or `radio`, as well as `.shout`, automatically appears in LambdaMOO terminals tagged with `[NUTS/ua ...]` or `[RCCN/LoRa <callsign> (<rssi>dBm, <hops>h)]`.
+
+---
+
+## 5. `TransportAdapter` Extension Point (`completely-nuts`)
 
 `web/nuts-crt.js` isolates byte-stream I/O behind the `TransportAdapter` interface (`connect()`, `disconnect()`, `sendBytes(Uint8Array)`, `onBytes(cb)`, `onControl(cb)`, `onStateChange(cb)`):
 - `WebSocketTransport` pipes binary frames to `/nuts/ws` and routes JSON telemetry to the Radio Monitor.

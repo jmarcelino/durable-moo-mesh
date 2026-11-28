@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="description" content="MeshCore 868MHz LoRa Radio Monitor for durable-nuts with ATECC608A hardware telemetry.">
+    <title>Radio Monitor — Cyberia</title>
+    <link rel="stylesheet" href="/radio.css">
+    <script type="module" src="/radio.js"></script>
+  </head>
+  <body>
+    <main>
+      <nav class="top-nav" aria-label="Navigation">
+        <a href="/nuts">← Cyberia</a>
+        <a href="/">OG Durable MOO</a>
+      </nav>
+
+      <header>
+        <div>
+          <h1>Radio Monitor<span aria-hidden="true">_</span></h1>
+          <p class="intro">Live MeshCore 868.1 MHz EU868 gateway telemetry and ATECC608A hardware nodes.</p>
+        </div>
+        <div class="controls">
+          <p id="gw-status" role="status" data-state="standby">Connecting…</p>
+          <button id="audio-toggle" type="button" aria-pressed="true">Squelch Audio: ON</button>
+          <button id="audio-test" type="button" class="secondary">Test Chirp</button>
+        </div>
+      </header>
+
+      <section class="panel" aria-label="Active MeshCore LoRa nodes">
+        <div class="panel-bar">
+          <span>ACTIVE ATECC608A NODES (/nuts/mesh)</span>
+          <span id="freq-label">868.1 MHz EU868</span>
+        </div>
+        <div id="nodes-grid" class="nodes-grid" aria-live="polite">
+          <p class="empty-state">No MeshCore LoRa nodes currently authenticated.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="Packet telemetry log">
+        <div class="panel-bar">
+          <span>PACKET EVENT LOG</span>
+          <button id="clear-log" type="button" class="link-btn">Clear</button>
+        </div>
+        <div id="event-log" class="event-log" role="log" aria-live="polite">
+          <div class="log-entry muted">Listening on /nuts/monitor for ATECC608A handshakes, LoRa RX, and .smail sync…</div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

@@ -6,7 +6,7 @@
 
 #include "nuts_sock.h"
 
-#define NUTS_VERSION_STR   "NUTS 3.3.3-wasm (durable-nuts / RCCN-1996)"
+#define NUTS_VERSION_STR   "NUTS 3.3.3-wasm (Cyberia / durable-nuts)"
 #define NUTS_MAX_ROOMS     16
 #define NUTS_MAX_EXITS     6
 #define NUTS_NAME_LEN      24
@@ -81,5 +81,13 @@ int nuts_core_auth_ecc(int client_id, const char *pubkey_fp, const char *callsig
 int nuts_core_deliver_smail(int client_id);
 int nuts_core_client_is_closed(int client_id);
 int nuts_core_radio_status_json(uint8_t *out_buf, size_t max_len);
+int nuts_core_users_json(uint8_t *out_buf, size_t max_len);
+
+/* Cross-world Durable Object RPC bridge (LambdaMOO <-> NUTS / LoRa) */
+int nuts_core_bridge_pop(uint8_t *out_buf, size_t max_len);
+int nuts_core_bridge_inject(const char *room_name, const char *sender,
+                            const char *text, int is_emote);
+int nuts_core_bridge_notice(int client_id, const char *text);
+int nuts_core_bridge_smail(const char *sender, const char *target_user, const char *text);
 
 #endif /* NUTS333_H */

@@ -11,6 +11,7 @@
  */
 
 #include "nuts333.h"
+#include "cyberia_banner.h"
 #include "nuts_sock.h"
 #include "nuts_vfs.h"
 
@@ -33,6 +34,68 @@ static int g_initialized = 0;
 static const char *const g_level_names[] = {
     "NEW", "USER", "SUPER", "WIZ", "ARCH", "GOD"
 };
+
+/* Outbound bridge event ring (NUTS / LoRa -> LambdaMOO via Durable Object RPC) */
+#define BRIDGE_QUEUE_CAP 32
+#define BRIDGE_EVENT_MAX 512
+static char g_bridge_queue[BRIDGE_QUEUE_CAP][BRIDGE_EVENT_MAX];
+static int g_bridge_head = 0;
+static int g_bridge_count = 0;
+
+static void json_escape(const char *src, char *dst, size_t cap) {
+    size_t out = 0;
+    if (!src) {
+        if (cap > 0) dst[0] = '\0';
+        return;
+    }
+    for (size_t i = 0; src[i] != '\0' && out + 2 < cap; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') {
+            if (out + 3 >= cap) break;
+            dst[out++] = '\\';
+            dst[out++] = (char)c;
+        } else if (c == '\n' || c == '\r' || c == '\t') {
+            dst[out++] = ' ';
+        } else if (c >= 0x20) {
+            dst[out++] = (char)c;
+        }
+    }
+    dst[out] = '\0';
+}
+
+static int is_bridged_room_idx(int room_idx) {
+    if (room_idx < 0 || room_idx >= g_room_count) return 0;
+    return strcmp(g_rooms[room_idx].name, "ua") == 0 ||
+           strcmp(g_rooms[room_idx].name, "radio") == 0;
+}
+
+static void emit_bridge_event(const char *kind, const char *room,
+                              const nuts_user_t *u, const char *text) {
+    if (!kind || !u) return;
+    char esc_sender[64];
+    char esc_text[256];
+    char esc_room[48];
+    char esc_fp[96];
+    json_escape(u->name, esc_sender, sizeof(esc_sender));
+    json_escape(text ? text : "", esc_text, sizeof(esc_text));
+    json_escape(room ? room : "", esc_room, sizeof(esc_room));
+    json_escape(u->pubkey_fp, esc_fp, sizeof(esc_fp));
+
+    int slot;
+    if (g_bridge_count < BRIDGE_QUEUE_CAP) {
+        slot = (g_bridge_head + g_bridge_count) % BRIDGE_QUEUE_CAP;
+        g_bridge_count++;
+    } else {
+        slot = g_bridge_head;
+        g_bridge_head = (g_bridge_head + 1) % BRIDGE_QUEUE_CAP;
+    }
+
+    snprintf(g_bridge_queue[slot], BRIDGE_EVENT_MAX,
+             "{\"kind\":\"%s\",\"room\":\"%s\",\"client_id\":%d,\"sender\":\"%s\","
+             "\"hw_auth\":%d,\"pubkey_fp\":\"%s\",\"rssi\":%d,\"snr\":%d,\"hops\":%d,\"text\":\"%s\"}",
+             kind, esc_room, u->client_id, esc_sender,
+             u->hw_auth ? 1 : 0, esc_fp, u->rssi, u->snr, u->hops, esc_text);
+}
 
 /* ---------- Utility helpers ---------- */
 
@@ -423,7 +486,7 @@ static void init_default_world(void) {
 
     if (!nuts_vfs_exists("config")) {
         nuts_vfs_write_str("config",
-            "server=durable-nuts\n"
+            "server=cyberia\n"
             "version=3.3.3-wasm\n"
             "default_room=rccn\n"
             "radio_room=radio\n"
@@ -434,7 +497,7 @@ static void init_default_world(void) {
     board_file_path("rccn", board_path, sizeof(board_path));
     if (!nuts_vfs_exists(board_path)) {
         nuts_vfs_write_str(board_path,
-            "sysop|Bem-vindos ao durable-nuts (NUTS 3.3.3 WASM). Use .help, .map, .who e .smail!\n"
+            "sysop|Bem-vindos ao Cyberia (NUTS 3.3.3 WASM). Use .help, .map, .who e .smail!\n"
             "sysop|Nos LoRa MeshCore autenticados via ATECC608A entram automaticamente em 'radio'.\n");
     }
 
@@ -494,16 +557,14 @@ static void show_room(nuts_user_t *u) {
 static void show_login_banner(nuts_user_t *u) {
     nuts_sock_t *sock = nuts_sock_get(u->sock_slot);
     if (sock && sock->is_mesh_radio) {
-        write_user_raw(u, "NUTS 3.3.3 RCCN-LoRa Gateway. Send HELLO/AUTH via ATECC608A.\n");
+        write_user_raw(u, "Cyberia (NUTS 3.3.3) LoRa Gateway. Send HELLO/AUTH via ATECC608A.\n");
         return;
     }
-    write_user_raw(u,
-        "~OL~FG+----------------------------------------------------------------------+~RS\n"
-        "~OL~FG|~RS  ~OL~FTN U T S   3 . 3 . 3~RS   ~FY::  durable-nuts  ::  RCCN / FCCN 1996~RS      ~OL~FG|~RS\n"
-        "~OL~FG|~RS  ~FWNeil's Unix Talk Server (WASM Durable Object + MeshCore LoRa)~RS      ~OL~FG|~RS\n"
-        "~OL~FG+----------------------------------------------------------------------+~RS\n"
-        "~FTConnected to Backbone RCCN (ist.utl.pt / ua.pt / lnec.pt / 868MHz LoRa).~RS\n"
-        "\nGive me a name: ");
+    if (u->colour_mode == NUTS_COLOUR_OFF) {
+        nuts_sock_tx_push_raw(u->sock_slot, CYBERIA_BANNER_PLAIN_TXT, sizeof(CYBERIA_BANNER_PLAIN_TXT));
+    } else {
+        nuts_sock_tx_push_raw(u->sock_slot, CYBERIA_BANNER_UTF8_ANS, sizeof(CYBERIA_BANNER_UTF8_ANS));
+    }
 }
 
 static void finish_login(nuts_user_t *u, int is_new) {
@@ -540,6 +601,9 @@ static void finish_login(nuts_user_t *u, int is_new) {
     } else {
         write_room_except(u->room_idx, u,
             "~OL~FG>>> %s~RS has entered %s.\n", u->name, g_rooms[u->room_idx].name);
+    }
+    if (is_bridged_room_idx(u->room_idx) || u->hw_auth) {
+        emit_bridge_event("join", g_rooms[u->room_idx].name, u, "");
     }
 }
 
@@ -600,6 +664,7 @@ static void cmd_help(nuts_user_t *u) {
         "~OL~FT--- NUTS 3.3.3 Commands (RCCN / MeshCore Edition) ---~RS\n"
         "~FYChat:~RS    <text> (say), ;<act> (.emote), .shout, .tell <user> <msg>, .think, .sing\n"
         "~FYRooms:~RS   .look, .go <room>, .map, .topic [text], .who, .examine [user], .desc [text]\n"
+        "~FYBridge:~RS  .moo <msg> (talk to LambdaMOO), .moowho (list online MOO players)\n"
         "~FYMail:~RS    .smail <user> <msg>, .rmail, .from, .dmail [all]\n"
         "~FYBoard:~RS   .read, .write <msg>, .wipe\n"
         "~FYPrefs:~RS   .colour [tilde|ansi|off], .passwd <pw>, .afk [msg], .ignall, .invis, .vis\n"
@@ -714,10 +779,16 @@ static void cmd_go(nuts_user_t *u, const char *arg) {
     }
     int old = u->room_idx;
     write_room_except(old, u, "~FY<<< %s~RS leaves toward %s.\n", u->name, g_rooms[dest].name);
+    if (is_bridged_room_idx(old)) {
+        emit_bridge_event("leave", g_rooms[old].name, u, g_rooms[dest].name);
+    }
     u->room_idx = dest;
     save_user_profile(u);
     show_room(u);
     write_room_except(dest, u, "~FG>>> %s~RS arrives from %s.\n", u->name, g_rooms[old].name);
+    if (is_bridged_room_idx(dest)) {
+        emit_bridge_event("join", g_rooms[dest].name, u, g_rooms[old].name);
+    }
 }
 
 static void cmd_smail(nuts_user_t *u, const char *arg) {
@@ -961,6 +1032,9 @@ static void cmd_say(nuts_user_t *u, const char *msg) {
         write_room_except(u->room_idx, u, "~OL~FT%s says:~RS %s\n", u->name, msg);
         write_userf(u, "~FTYou say:~RS %s\n", msg);
     }
+    if (is_bridged_room_idx(u->room_idx)) {
+        emit_bridge_event("say", g_rooms[u->room_idx].name, u, msg);
+    }
 }
 
 static void cmd_emote(nuts_user_t *u, const char *act) {
@@ -970,6 +1044,9 @@ static void cmd_emote(nuts_user_t *u, const char *act) {
     }
     if (!act || act[0] == '\0') return;
     write_room_except(u->room_idx, NULL, "~OL~FY%s~RS %s\n", u->name, act);
+    if (is_bridged_room_idx(u->room_idx)) {
+        emit_bridge_event("emote", g_rooms[u->room_idx].name, u, act);
+    }
 }
 
 static void cmd_shout(nuts_user_t *u, const char *msg) {
@@ -983,6 +1060,7 @@ static void cmd_shout(nuts_user_t *u, const char *msg) {
     }
     write_room_except(-1, u, "~OL~FR%s shouts:~RS %s\n", u->name, msg);
     write_userf(u, "~FRYou shout:~RS %s\n", msg);
+    emit_bridge_event("shout", g_rooms[u->room_idx].name, u, msg);
 }
 
 static void cmd_promote_or_demote(nuts_user_t *u, const char *arg, int delta) {
@@ -1076,6 +1154,17 @@ static void handle_command(nuts_user_t *u, char *line) {
         cmd_emote(u, arg);
     } else if (ci_prefix(cmd, "shout")) {
         cmd_shout(u, arg);
+    } else if (ci_equals(cmd, "moowho")) {
+        emit_bridge_event("moowho", g_rooms[u->room_idx].name, u, "");
+    } else if (ci_equals(cmd, "moo")) {
+        if (u->muzzled) {
+            write_user_raw(u, "~FRYou are muzzled.~RS\n");
+        } else if (arg[0] == '\0') {
+            write_user_raw(u, "Usage: .moo <message> (relays to LambdaMOO players)\n");
+        } else {
+            emit_bridge_event("moo", g_rooms[u->room_idx].name, u, arg);
+            write_userf(u, "~OL~FM[MOO Bridge]~RS You send to LambdaMOO: %s\n", arg);
+        }
     } else if (ci_prefix(cmd, "tell")) {
         cmd_tell(u, arg);
     } else if (ci_prefix(cmd, "think")) {
@@ -1296,6 +1385,8 @@ static void pump_client_rx(nuts_user_t *u) {
 int nuts_core_init(void) {
     nuts_sock_reset_all();
     memset(g_users, 0, sizeof(g_users));
+    g_bridge_head = 0;
+    g_bridge_count = 0;
     init_default_world();
     g_boot_epoch = g_now_epoch;
     g_initialized = 1;
@@ -1375,6 +1466,9 @@ int nuts_core_disconnect(int client_id) {
         nuts_sock_t *s = nuts_sock_get(u->sock_slot);
         if (s && !s->closed) {
             write_room_except(u->room_idx, u, "~FY<<< %s~RS disconnected.\n", u->name);
+        }
+        if (is_bridged_room_idx(u->room_idx) || u->hw_auth) {
+            emit_bridge_event("leave", g_rooms[u->room_idx].name, u, "disconnected");
         }
         save_user_profile(u);
     }
@@ -1508,4 +1602,129 @@ int nuts_core_radio_status_json(uint8_t *out_buf, size_t max_len) {
     out_buf[pos++] = ']';
     out_buf[pos] = '\0';
     return (int)pos;
+}
+
+int nuts_core_users_json(uint8_t *out_buf, size_t max_len) {
+    if (!out_buf || max_len < 4) return 0;
+    size_t pos = 0;
+    out_buf[pos++] = '[';
+    int first = 1;
+
+    for (int i = 0; i < NUTS_MAX_CLIENTS; i++) {
+        nuts_user_t *u = &g_users[i];
+        if (!u->in_use || u->login_stage != STAGE_LOGGED_IN || u->invis) continue;
+        nuts_sock_t *s = nuts_sock_get(u->sock_slot);
+        if (!s || s->closed) continue;
+
+        char item[320];
+        const char *room = (u->room_idx >= 0 && u->room_idx < g_room_count)
+            ? g_rooms[u->room_idx].name : "rccn";
+        int n = snprintf(item, sizeof(item),
+                         "%s{\"name\":\"%s\",\"room\":\"%s\",\"level\":\"%s\","
+                         "\"hw_auth\":%d,\"pubkey_fp\":\"%s\",\"rssi\":%d,\"snr\":%d,\"hops\":%d}",
+                         first ? "" : ",", u->name, room, g_level_names[u->level],
+                         u->hw_auth ? 1 : 0, u->pubkey_fp, u->rssi, u->snr, u->hops);
+        if (n <= 0 || pos + (size_t)n + 2 >= max_len) break;
+        memcpy(out_buf + pos, item, (size_t)n);
+        pos += (size_t)n;
+        first = 0;
+    }
+
+    out_buf[pos++] = ']';
+    out_buf[pos] = '\0';
+    return (int)pos;
+}
+
+int nuts_core_bridge_pop(uint8_t *out_buf, size_t max_len) {
+    if (!out_buf || max_len == 0 || g_bridge_count <= 0) return 0;
+    const char *ev = g_bridge_queue[g_bridge_head];
+    size_t len = strlen(ev);
+    if (len >= max_len) len = max_len - 1;
+    memcpy(out_buf, ev, len);
+    out_buf[len] = '\0';
+    g_bridge_head = (g_bridge_head + 1) % BRIDGE_QUEUE_CAP;
+    g_bridge_count--;
+    return (int)len;
+}
+
+int nuts_core_bridge_inject(const char *room_name, const char *sender,
+                            const char *text, int is_emote) {
+    if (!g_initialized || !sender || !text || text[0] == '\0') return 0;
+    int delivered = 0;
+    int broadcast_both = (!room_name || room_name[0] == '\0' || strcmp(room_name, "*") == 0);
+    int target_room = broadcast_both ? -1 : find_room(room_name);
+    if (!broadcast_both && target_room < 0) return 0;
+
+    for (int i = 0; i < NUTS_MAX_CLIENTS; i++) {
+        nuts_user_t *u = &g_users[i];
+        if (!u->in_use || u->login_stage != STAGE_LOGGED_IN || u->ignall) continue;
+        if (broadcast_both) {
+            if (!is_bridged_room_idx(u->room_idx)) continue;
+        } else if (u->room_idx != target_room) {
+            continue;
+        }
+        if (is_emote) {
+            write_userf(u, "~OL~FM[MOO] %s~RS %s\n", sender, text);
+        } else {
+            write_userf(u, "~OL~FM[MOO] %s says:~RS %s\n", sender, text);
+        }
+        delivered++;
+    }
+    return delivered;
+}
+
+int nuts_core_bridge_notice(int client_id, const char *text) {
+    nuts_user_t *u = find_user_by_client_id(client_id);
+    if (!u || !text) return 0;
+    write_user_raw(u, text);
+    return 1;
+}
+
+int nuts_core_bridge_smail(const char *sender, const char *target_user, const char *text) {
+    if (!g_initialized || !sender || !target_user || !text || text[0] == '\0') return 0;
+
+    char sanitized[NUTS_NAME_LEN];
+    if (!sanitize_username(target_user, sanitized, sizeof(sanitized))) return 0;
+
+    char upath[NUTS_VFS_MAX_PATH];
+    user_file_path(sanitized, upath, sizeof(upath));
+    nuts_user_t *online_target = find_online_user(sanitized);
+    if (!online_target && !nuts_vfs_exists(upath)) return 0;
+    const char *canon = online_target ? online_target->name : sanitized;
+
+    char clean_sender[32];
+    snprintf(clean_sender, sizeof(clean_sender), "MOO:%s", sender);
+    for (size_t i = 0; clean_sender[i] != '\0'; i++) {
+        if (clean_sender[i] == '|' || clean_sender[i] == '\r' || clean_sender[i] == '\n') {
+            clean_sender[i] = '_';
+        }
+    }
+
+    char clean_msg[256];
+    size_t j = 0;
+    for (size_t i = 0; text[i] != '\0' && j + 1 < sizeof(clean_msg); i++) {
+        char c = text[i];
+        if (c == '\r' || c == '\n') c = ' ';
+        if (c == '|') c = '/';
+        clean_msg[j++] = c;
+    }
+    clean_msg[j] = '\0';
+
+    char mpath[NUTS_VFS_MAX_PATH];
+    mail_file_path(canon, mpath, sizeof(mpath));
+
+    char entry[384];
+    snprintf(entry, sizeof(entry), "U|%u|%s|%s\n", g_now_epoch, clean_sender, clean_msg);
+    nuts_vfs_append_str(mpath, entry);
+
+    if (online_target) {
+        nuts_sock_t *tsock = nuts_sock_get(online_target->sock_slot);
+        if (tsock && tsock->is_mesh_radio) {
+            deliver_unread_smail_to_user(online_target);
+        } else {
+            write_userf(online_target,
+                "~OL~FY*** New .smail from %s! Type .rmail to read. ***~RS\n", clean_sender);
+        }
+    }
+    return 1;
 }

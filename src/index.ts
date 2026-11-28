@@ -1,4 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
+import {
+  extractMooLoginName,
+  formatBridgeEventForMoo,
+  formatNutsPresenceForMoo,
+  parseMooBridgeCommand,
+  type MooPresenceSnapshot,
+  type NutsBridgeEvent,
+} from "./bridge";
 import { TcpSession } from "./tcp-session";
 import { TelnetLines } from "./telnet";
 import { WebSocketSession } from "./websocket-session";
@@ -30,6 +38,8 @@ interface MooExports extends WebAssembly.Exports {
 interface ConnectionState {
   socket: SessionSocket;
   lines: TelnetLines;
+  transport: "tcp" | "ws";
+  playerName: string;
 }
 
 export class GameWorld extends DurableObject<Env> {
@@ -51,7 +61,12 @@ export class GameWorld extends DurableObject<Env> {
     await this.ready;
     const id = crypto.randomUUID();
     const socket = new TcpSession(readable, writable);
-    this.connections.set(id, { socket, lines: new TelnetLines() });
+    this.connections.set(id, {
+      socket,
+      lines: new TelnetLines(),
+      transport: "tcp",
+      playerName: `moo-${id.slice(0, 6)}`,
+    });
     await socket.run(
       () => this.mutate(() => this.withCString(id, (pointer) => this.runtime.moo_connect(pointer))),
       (data) => this.receive(id, data),
@@ -70,7 +85,12 @@ export class GameWorld extends DurableObject<Env> {
     server.accept();
     const id = crypto.randomUUID();
     const socket = new WebSocketSession(server, (data) => this.receive(id, data), () => this.disconnect(id));
-    this.connections.set(id, { socket, lines: new TelnetLines() });
+    this.connections.set(id, {
+      socket,
+      lines: new TelnetLines(),
+      transport: "ws",
+      playerName: `moo-${id.slice(0, 6)}`,
+    });
     try {
       this.mutate(() => this.withCString(id, (pointer) => this.runtime.moo_connect(pointer)));
     } catch (error) {
@@ -83,6 +103,32 @@ export class GameWorld extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await this.ready;
     this.mutate(() => this.runtime.moo_run_ready_tasks(), false);
+  }
+
+  /** Durable Object RPC: deliver NUTS / MeshCore LoRa bridge events to online MOO players. */
+  async relayFromNuts(event: NutsBridgeEvent): Promise<number> {
+    await this.ready;
+    const formatted = formatBridgeEventForMoo(event);
+    if (!formatted) return 0;
+    const bytes = new TextEncoder().encode(formatted);
+    let delivered = 0;
+    for (const state of this.connections.values()) {
+      if (state.socket.closing) continue;
+      state.socket.write(bytes);
+      delivered++;
+    }
+    return delivered;
+  }
+
+  /** Durable Object RPC: expose connected MOO players to NUTS (.moowho). */
+  async getMooPresence(): Promise<MooPresenceSnapshot> {
+    await this.ready;
+    const players: MooPresenceSnapshot["players"] = [];
+    for (const state of this.connections.values()) {
+      if (state.socket.closing) continue;
+      players.push({ name: state.playerName, transport: state.transport });
+    }
+    return { players };
   }
 
   private async initialize(): Promise<void> {
@@ -133,9 +179,104 @@ export class GameWorld extends DurableObject<Env> {
     if (!state) return;
     state.lines.receive(data, (line) => {
       if (state.socket.closing) return;
+      const lineText = new TextDecoder().decode(line);
+      const loginName = extractMooLoginName(lineText);
+      if (loginName) state.playerName = loginName;
+
+      const bridgeAction = parseMooBridgeCommand(lineText);
+      if (bridgeAction.type === "nutswho") {
+        this.ctx.waitUntil(this.handleNutsWho(state, bridgeAction.radioOnly));
+        return;
+      }
+      if (bridgeAction.type === "smail") {
+        this.ctx.waitUntil(this.handleSmailToNuts(state, bridgeAction.targetUser, bridgeAction.text));
+        return;
+      }
+      if (bridgeAction.type === "relay" && bridgeAction.intercept) {
+        this.ctx.waitUntil(this.handleRelayToNuts(state, bridgeAction.targetRoom, bridgeAction.text));
+        return;
+      }
+
       this.mutate(() => this.withCString(id, (connection) =>
         this.withCString(line, (input) => this.runtime.moo_input(connection, input))));
+
+      if (bridgeAction.type === "relay" && !bridgeAction.intercept && this.env?.NUTS_WORLD) {
+        this.ctx.waitUntil(
+          this.env.NUTS_WORLD.getByName("default")
+            .relayFromMoo(bridgeAction.targetRoom, state.playerName, bridgeAction.text, false)
+            .catch(() => {}),
+        );
+      }
     }, () => state.socket.end("*** Input line too long.\r\n"));
+  }
+
+  private async handleNutsWho(state: ConnectionState, radioOnly: boolean): Promise<void> {
+    const encoder = new TextEncoder();
+    if (!this.env?.NUTS_WORLD) {
+      state.socket.write(encoder.encode("[RCCN Bridge] NUTS/LoRa bridge is not configured.\r\n"));
+      return;
+    }
+    try {
+      const snapshot = await this.env.NUTS_WORLD.getByName("default").getBridgePresence();
+      if (!state.socket.closing) {
+        state.socket.write(encoder.encode(formatNutsPresenceForMoo(snapshot, radioOnly)));
+      }
+    } catch {
+      if (!state.socket.closing) {
+        state.socket.write(encoder.encode("[RCCN Bridge] Failed to reach NUTS/LoRa world.\r\n"));
+      }
+    }
+  }
+
+  private async handleRelayToNuts(
+    state: ConnectionState,
+    targetRoom: "ua" | "radio" | "*",
+    text: string,
+  ): Promise<void> {
+    const encoder = new TextEncoder();
+    if (!this.env?.NUTS_WORLD) return;
+    try {
+      const count = await this.env.NUTS_WORLD.getByName("default").relayFromMoo(
+        targetRoom,
+        state.playerName,
+        text,
+        false,
+      );
+      if (!state.socket.closing) {
+        const dest = targetRoom === "*" ? "NUTS ua+radio" : `NUTS ${targetRoom}`;
+        state.socket.write(encoder.encode(`[RCCN Bridge -> ${dest} (${count} online)] ${text}\r\n`));
+      }
+    } catch {
+      if (!state.socket.closing) {
+        state.socket.write(encoder.encode("[RCCN Bridge] Relay to NUTS/LoRa failed.\r\n"));
+      }
+    }
+  }
+
+  private async handleSmailToNuts(
+    state: ConnectionState,
+    targetUser: string,
+    text: string,
+  ): Promise<void> {
+    const encoder = new TextEncoder();
+    if (!this.env?.NUTS_WORLD) return;
+    try {
+      const ok = await this.env.NUTS_WORLD.getByName("default").sendSmailFromMoo(
+        state.playerName,
+        targetUser,
+        text,
+      );
+      if (!state.socket.closing) {
+        const reply = ok
+          ? `[RCCN Bridge] .smail queued for ${targetUser} (persisted & pushed if LoRa online).\r\n`
+          : `[RCCN Bridge] No NUTS/LoRa user named '${targetUser}' found.\r\n`;
+        state.socket.write(encoder.encode(reply));
+      }
+    } catch {
+      if (!state.socket.closing) {
+        state.socket.write(encoder.encode("[RCCN Bridge] Failed to queue .smail.\r\n"));
+      }
+    }
   }
 
   private disconnect(id: string): void {
@@ -289,7 +430,7 @@ export default {
       const invalid = validateWebSocketRequest(request);
       return invalid ?? env.GAME_WORLD.getByName("default").fetch(request);
     }
-    if (url.pathname === "/nuts/ws") {
+    if (url.pathname === "/nuts/ws" || url.pathname === "/nuts/monitor") {
       const invalid = validateWebSocketRequest(request);
       return invalid ?? env.NUTS_WORLD.getByName("default").fetch(request);
     }
@@ -298,6 +439,10 @@ export default {
     }
     if (url.pathname === "/nuts/") {
       const pageUrl = new URL("/nuts", request.url);
+      return secureAssetResponse(await env.ASSETS.fetch(new Request(pageUrl, request)));
+    }
+    if (url.pathname === "/radio/") {
+      const pageUrl = new URL("/radio", request.url);
       return secureAssetResponse(await env.ASSETS.fetch(new Request(pageUrl, request)));
     }
     if (url.pathname === "/healthz") return new Response("LambdaMOO TCP ingress is ready.");

@@ -53,6 +53,27 @@ NUTS_EXPORT int nuts_radio_status_json(uint8_t *out_buf, size_t max_len) {
     return nuts_core_radio_status_json(out_buf, max_len);
 }
 
+NUTS_EXPORT int nuts_users_json(uint8_t *out_buf, size_t max_len) {
+    return nuts_core_users_json(out_buf, max_len);
+}
+
+NUTS_EXPORT int nuts_bridge_pop(uint8_t *out_buf, size_t max_len) {
+    return nuts_core_bridge_pop(out_buf, max_len);
+}
+
+NUTS_EXPORT int nuts_bridge_inject(const char *room_name, const char *sender,
+                                   const char *text, int is_emote) {
+    return nuts_core_bridge_inject(room_name, sender, text, is_emote);
+}
+
+NUTS_EXPORT int nuts_bridge_notice(int client_id, const char *text) {
+    return nuts_core_bridge_notice(client_id, text);
+}
+
+NUTS_EXPORT int nuts_bridge_smail(const char *sender, const char *target_user, const char *text) {
+    return nuts_core_bridge_smail(sender, target_user, text);
+}
+
 NUTS_EXPORT void *nuts_alloc(size_t size) {
     return malloc(size == 0 ? 1 : size);
 }

@@ -1,4 +1,5 @@
 import nutsModule from "../../nuts-wasm/dist/nuts.wasm";
+import type { NutsBridgeEvent, NutsUserPresence } from "../bridge";
 
 export interface RadioNodeStatus {
   callsign: string;
@@ -35,6 +36,11 @@ interface NutsExports extends WebAssembly.Exports {
   nuts_deliver_smail(clientId: number): number;
   nuts_client_is_closed(clientId: number): number;
   nuts_radio_status_json(outBufPtr: number, maxLen: number): number;
+  nuts_users_json(outBufPtr: number, maxLen: number): number;
+  nuts_bridge_pop(outBufPtr: number, maxLen: number): number;
+  nuts_bridge_inject(roomPtr: number, senderPtr: number, textPtr: number, isEmote: number): number;
+  nuts_bridge_notice(clientId: number, textPtr: number): number;
+  nuts_bridge_smail(senderPtr: number, targetPtr: number, textPtr: number): number;
   nuts_alloc(size: number): number;
   nuts_free(ptr: number): void;
   nuts_vfs_clear_all(): void;
@@ -192,6 +198,64 @@ export class NutsWasmRuntime {
     } finally {
       this.exports.nuts_free(ptr);
     }
+  }
+
+  getUsers(): NutsUserPresence[] {
+    const cap = 16384;
+    const ptr = this.exports.nuts_alloc(cap);
+    try {
+      const len = this.exports.nuts_users_json(ptr, cap);
+      if (len <= 0) return [];
+      const json = this.decoder.decode(new Uint8Array(this.exports.memory.buffer, ptr, len));
+      return JSON.parse(json) as NutsUserPresence[];
+    } catch {
+      return [];
+    } finally {
+      this.exports.nuts_free(ptr);
+    }
+  }
+
+  popBridgeEvents(): NutsBridgeEvent[] {
+    const events: NutsBridgeEvent[] = [];
+    const cap = 1024;
+    const ptr = this.exports.nuts_alloc(cap);
+    try {
+      for (;;) {
+        const len = this.exports.nuts_bridge_pop(ptr, cap);
+        if (len <= 0) break;
+        const json = this.decoder.decode(new Uint8Array(this.exports.memory.buffer, ptr, len));
+        try {
+          events.push(JSON.parse(json) as NutsBridgeEvent);
+        } catch {
+          // ignore malformed bridge event
+        }
+      }
+    } finally {
+      this.exports.nuts_free(ptr);
+    }
+    return events;
+  }
+
+  bridgeInject(roomName: string, sender: string, text: string, isEmote = false): number {
+    return this.withCString(roomName, (rPtr) =>
+      this.withCString(sender, (sPtr) =>
+        this.withCString(text, (tPtr) =>
+          this.exports.nuts_bridge_inject(rPtr, sPtr, tPtr, isEmote ? 1 : 0),
+        ),
+      ),
+    );
+  }
+
+  bridgeNotice(clientId: number, text: string): boolean {
+    return this.withCString(text, (tPtr) => this.exports.nuts_bridge_notice(clientId, tPtr) === 1);
+  }
+
+  bridgeSmail(sender: string, targetUser: string, text: string): boolean {
+    return this.withCString(sender, (sPtr) =>
+      this.withCString(targetUser, (uPtr) =>
+        this.withCString(text, (tPtr) => this.exports.nuts_bridge_smail(sPtr, uPtr, tPtr) === 1),
+      ),
+    );
   }
 
   harvestDirtyFiles(): DirtyVfsFile[] {

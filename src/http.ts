@@ -18,8 +18,9 @@ export function secureAssetResponse(response: Response): Response {
     "script-src 'self' 'wasm-unsafe-eval'",
     // Rioterm's DOM renderer sets per-cell inline styles.
     "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
     "connect-src 'self'",
-    "img-src 'self'",
+    "img-src 'self' data:",
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",

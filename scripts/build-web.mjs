@@ -6,10 +6,12 @@ const root = new URL("../", import.meta.url);
 const output = new URL("dist/web/", root);
 await mkdir(new URL("assets/", output), { recursive: true });
 await Promise.all([
-  ...["index.html", "style.css", "nuts.html", "nuts-crt.js", "nuts-crt.css"].map((name) =>
+  ...["index.html", "style.css", "nuts.html", "nuts-crt.js", "nuts-crt.css", "radio.html", "radio.js", "radio.css"].map((name) =>
     copyFile(new URL(`web/${name}`, root), new URL(name, output)),
   ),
   copyFile(new URL("../wasm/librio_wasm_bg.wasm", import.meta.resolve("rioterm")), new URL("assets/rioterm.wasm", output)),
+  copyFile(new URL("web/fonts/Glass_TTY_VT220.ttf", root), new URL("assets/Glass_TTY_VT220.ttf", output)),
+  copyFile(new URL("web/glasstty-LICENSE.txt", root), new URL("assets/glasstty-LICENSE.txt", output)),
   copyFile(new URL("web/rioterm-LICENSE.txt", root), new URL("assets/rioterm-LICENSE.txt", output)),
   copyFile(new URL("web/octicons-LICENSE.txt", root), new URL("assets/octicons-LICENSE.txt", output)),
   build({

@@ -1,4 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
+import {
+  formatMooPresenceForNuts,
+  type NutsBridgeEvent,
+  type NutsPresenceSnapshot,
+} from "../bridge";
 import { validateWebSocketRequest } from "../http";
 import { EccChallengeStore } from "./ecc-auth";
 import {
@@ -69,6 +74,7 @@ export class NutsDurableObject extends DurableObject<Env> {
   private readonly ready: Promise<void>;
   private readonly challenges = new EccChallengeStore();
   private readonly webClients = new Map<number, WebClientSession>();
+  private readonly monitorClients = new Set<WebSocket>();
   private readonly meshClients = new Map<string, MeshClientSession>();
   private readonly encoder = new TextEncoder();
   private readonly decoder = new TextDecoder();
@@ -101,6 +107,13 @@ export class NutsDurableObject extends DurableObject<Env> {
       return this.acceptWebClient(url.searchParams.get("raw") === "1");
     }
 
+    if (url.pathname === "/nuts/monitor") {
+      const invalid = validateWebSocketRequest(request);
+      if (invalid) return invalid;
+      await this.ready;
+      return this.acceptMonitorClient();
+    }
+
     if (url.pathname === "/nuts/mesh") {
       const invalid = validateMeshUpgrade(request);
       if (invalid) return invalid;
@@ -115,8 +128,45 @@ export class NutsDurableObject extends DurableObject<Env> {
     await this.ready;
     this.runtime.tick(Math.floor(Date.now() / 1000));
     this.flushAllOutputs();
+    this.dispatchBridgeEvents();
     this.persistDirtyVfs();
     this.scheduleNextTick();
+  }
+
+  /** Durable Object RPC: relay speech from LambdaMOO into NUTS ('ua', 'radio', or '*'). */
+  async relayFromMoo(
+    roomName: string,
+    sender: string,
+    text: string,
+    isEmote = false,
+  ): Promise<number> {
+    await this.ready;
+    this.runtime.tick(Math.floor(Date.now() / 1000));
+    const delivered = this.runtime.bridgeInject(roomName, sender, text, isEmote);
+    this.flushAllOutputs();
+    return delivered;
+  }
+
+  /** Durable Object RPC: queue a persistent store-and-forward NUTS .smail from LambdaMOO. */
+  async sendSmailFromMoo(sender: string, targetUser: string, text: string): Promise<boolean> {
+    await this.ready;
+    this.runtime.tick(Math.floor(Date.now() / 1000));
+    const queued = this.runtime.bridgeSmail(sender, targetUser, text);
+    if (queued) {
+      this.flushAllOutputs();
+      this.persistDirtyVfs();
+      this.broadcastRadioStatus();
+    }
+    return queued;
+  }
+
+  /** Durable Object RPC: return online NUTS & MeshCore LoRa users for MOO @nutswho / @radiowho. */
+  async getBridgePresence(): Promise<NutsPresenceSnapshot> {
+    await this.ready;
+    return {
+      gatewayOnline: this.meshClients.size > 0,
+      users: this.runtime.getUsers(),
+    };
   }
 
   private async initialize(): Promise<void> {
@@ -213,6 +263,7 @@ export class NutsDurableObject extends DurableObject<Env> {
     this.runtime.tick(Math.floor(Date.now() / 1000));
     this.runtime.rx(session.clientId, bytes);
     this.flushAllOutputs();
+    this.dispatchBridgeEvents();
     this.persistDirtyVfs();
     this.broadcastRadioStatus();
   }
@@ -327,6 +378,7 @@ export class NutsDurableObject extends DurableObject<Env> {
           // Flush welcome + automatic store-and-forward .smail delivery
           const hadSmail = this.flushMeshClientOutput(session);
           this.flushAllOutputs();
+          this.dispatchBridgeEvents();
           this.persistDirtyVfs();
 
           this.broadcastRadioStatus();
@@ -364,6 +416,7 @@ export class NutsDurableObject extends DurableObject<Env> {
         this.runtime.rx(session.clientId, this.encoder.encode(msg.text + "\n"));
         const isSmail = msg.text.trim().toLowerCase().startsWith(".smail");
         this.flushAllOutputs();
+        this.dispatchBridgeEvents();
         this.persistDirtyVfs();
         this.broadcastRadioStatus();
         if (session.callsign) {
@@ -461,15 +514,49 @@ export class NutsDurableObject extends DurableObject<Env> {
     });
   }
 
-  private sendRadioStatusTo(session: WebClientSession): void {
-    if (session.closed || session.rawMode) return;
-    const payload: RadioStatusPayload = {
+  private acceptMonitorClient(): Response {
+    const [client, server] = Object.values(new WebSocketPair());
+    server.accept();
+    this.monitorClients.add(server);
+
+    const sendCurrent = () => {
+      try {
+        server.send(JSON.stringify(this.buildRadioStatusPayload()));
+      } catch {
+        this.monitorClients.delete(server);
+      }
+    };
+
+    server.addEventListener("message", (event) => {
+      if (typeof event.data !== "string") return;
+      try {
+        const msg = JSON.parse(event.data) as { type?: string };
+        if (msg.type === "radio_status") sendCurrent();
+        else if (msg.type === "ping") server.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+      } catch {
+        // ignore malformed control message
+      }
+    });
+    server.addEventListener("close", () => this.monitorClients.delete(server));
+    server.addEventListener("error", () => this.monitorClients.delete(server));
+
+    sendCurrent();
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private buildRadioStatusPayload(): RadioStatusPayload {
+    return {
       type: "radio_status",
       gatewayOnline: this.meshClients.size > 0,
       frequencyMhz: 868.1,
       nodes: this.runtime.getRadioStatus(),
       ts: Date.now(),
     };
+  }
+
+  private sendRadioStatusTo(session: WebClientSession): void {
+    if (session.closed || session.rawMode) return;
+    const payload = this.buildRadioStatusPayload();
     try {
       session.socket.send(JSON.stringify(payload));
     } catch {
@@ -478,8 +565,21 @@ export class NutsDurableObject extends DurableObject<Env> {
   }
 
   private broadcastRadioStatus(): void {
+    const serialized = JSON.stringify(this.buildRadioStatusPayload());
     for (const session of this.webClients.values()) {
-      this.sendRadioStatusTo(session);
+      if (session.closed || session.rawMode) continue;
+      try {
+        session.socket.send(serialized);
+      } catch {
+        this.cleanupWebSession(session);
+      }
+    }
+    for (const socket of [...this.monitorClients]) {
+      try {
+        socket.send(serialized);
+      } catch {
+        this.monitorClients.delete(socket);
+      }
     }
   }
 
@@ -491,6 +591,13 @@ export class NutsDurableObject extends DurableObject<Env> {
         session.socket.send(serialized);
       } catch {
         this.cleanupWebSession(session);
+      }
+    }
+    for (const socket of [...this.monitorClients]) {
+      try {
+        socket.send(serialized);
+      } catch {
+        this.monitorClients.delete(socket);
       }
     }
   }
@@ -511,6 +618,7 @@ export class NutsDurableObject extends DurableObject<Env> {
     this.webClients.delete(session.clientId);
     this.runtime.disconnect(session.clientId);
     this.flushAllOutputs();
+    this.dispatchBridgeEvents();
     this.persistDirtyVfs();
   }
 
@@ -525,6 +633,7 @@ export class NutsDurableObject extends DurableObject<Env> {
       this.runtime.disconnect(session.clientId);
       session.clientId = null;
       this.flushAllOutputs();
+      this.dispatchBridgeEvents();
       this.persistDirtyVfs();
     }
     this.broadcastRadioStatus();
@@ -536,6 +645,34 @@ export class NutsDurableObject extends DurableObject<Env> {
         pubkey_fp: pubkeyFp ?? undefined,
         ts: Date.now(),
       });
+    }
+  }
+
+  private dispatchBridgeEvents(): void {
+    const events = this.runtime.popBridgeEvents();
+    if (events.length === 0 || !this.env?.GAME_WORLD) return;
+
+    const gameWorld = this.env.GAME_WORLD.getByName("default");
+    for (const event of events) {
+      if (event.kind === "moowho") {
+        this.ctx.waitUntil(this.handleMooWhoRequest(event));
+      } else {
+        this.ctx.waitUntil(gameWorld.relayFromNuts(event).catch(() => {}));
+      }
+    }
+  }
+
+  private async handleMooWhoRequest(event: NutsBridgeEvent): Promise<void> {
+    try {
+      const snapshot = await this.env.GAME_WORLD.getByName("default").getMooPresence();
+      const text = formatMooPresenceForNuts(snapshot);
+      if (this.runtime.bridgeNotice(event.client_id, text)) {
+        this.flushAllOutputs();
+      }
+    } catch {
+      if (this.runtime.bridgeNotice(event.client_id, "~FR[MOO Bridge] LambdaMOO unavailable.~RS\n")) {
+        this.flushAllOutputs();
+      }
     }
   }
 

@@ -27,9 +27,10 @@ int main(void) {
 
     /* Web user login */
     assert(nuts_core_connect(1, "web-crt", 0) == 1);
-    char buf[4096];
+    char buf[8192];
     pop_all(1, buf, sizeof(buf));
-    assert(strstr(buf, "N U T S") != NULL);
+    assert(strstr(buf, "Um mundo para descobrir") != NULL);
+    assert(strstr(buf, "Give me a name:") != NULL);
 
     const char *u1 = "celso\n";
     assert(nuts_core_rx(1, (const uint8_t *)u1, strlen(u1)) > 0);

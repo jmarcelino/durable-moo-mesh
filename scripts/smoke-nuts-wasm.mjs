@@ -121,7 +121,60 @@ async function createNutsRuntime(initialVfs = new Map()) {
     }
   }
 
-  return { exports, connect, rx, popTx, authEcc, harvestDirty, radioStatusJson };
+  function popBridgeEvents() {
+    const events = [];
+    const ptr = exports.nuts_alloc(1024);
+    try {
+      for (;;) {
+        const n = exports.nuts_bridge_pop(ptr, 1024);
+        if (n <= 0) break;
+        events.push(JSON.parse(decoder.decode(new Uint8Array(exports.memory.buffer, ptr, n))));
+      }
+    } finally {
+      exports.nuts_free(ptr);
+    }
+    return events;
+  }
+
+  function bridgeInject(room, sender, text, isEmote = false) {
+    return withCString(room, (rPtr) =>
+      withCString(sender, (sPtr) =>
+        withCString(text, (tPtr) => exports.nuts_bridge_inject(rPtr, sPtr, tPtr, isEmote ? 1 : 0)),
+      ),
+    );
+  }
+
+  function bridgeSmail(sender, target, text) {
+    return withCString(sender, (sPtr) =>
+      withCString(target, (uPtr) =>
+        withCString(text, (tPtr) => exports.nuts_bridge_smail(sPtr, uPtr, tPtr)),
+      ),
+    );
+  }
+
+  function usersJson() {
+    const ptr = exports.nuts_alloc(8192);
+    try {
+      const n = exports.nuts_users_json(ptr, 8192);
+      return JSON.parse(decoder.decode(new Uint8Array(exports.memory.buffer, ptr, n)));
+    } finally {
+      exports.nuts_free(ptr);
+    }
+  }
+
+  return {
+    exports,
+    connect,
+    rx,
+    popTx,
+    authEcc,
+    harvestDirty,
+    radioStatusJson,
+    popBridgeEvents,
+    bridgeInject,
+    bridgeSmail,
+    usersJson,
+  };
 }
 
 const persistedVfs = new Map();
@@ -130,8 +183,9 @@ const rt = await createNutsRuntime(persistedVfs);
 // 1. Web client connects, registers, explores RCCN rooms
 assert.equal(rt.connect(1, "web-crt", false), 1);
 const banner = rt.popTx(1);
-assert.match(banner, /N U T S\s+3 \. 3 \. 3/);
-assert.match(banner, /~OL~FG/); // tilde codes preserved for non-radio
+assert.match(banner, /Um mundo para descobrir/);
+assert.match(banner, /cyberia/);
+assert.match(banner, /Give me a name:/);
 
 rt.rx(1, "celso\n");
 assert.match(rt.popTx(1), /Choose a password/);
@@ -195,5 +249,28 @@ assert.ok(!/~(OL|FR|FG|FB|FY|FT|FM|FW|RS)/.test(restoredRadioOut));
 for (const line of restoredRadioOut.split("\n").filter(Boolean)) {
   assert.ok(Buffer.byteLength(line, "utf8") + 1 <= 160, `delivered smail line exceeds 160 bytes: ${Buffer.byteLength(line, "utf8") + 1}`);
 }
+
+// 7. Cross-world LambdaMOO <-> NUTS / LoRa bridge hooks
+const joinEvents = rt2.popBridgeEvents();
+assert.ok(joinEvents.some((e) => e.kind === "join" && e.sender === "CT1RCCN" && e.hw_auth === 1));
+
+// Radio user speaks in 'radio' -> emits outbound bridge event for LambdaMOO
+rt2.rx(10, "Ola LambdaMOO do radio 868MHz!\n");
+const speechEvents = rt2.popBridgeEvents();
+assert.ok(speechEvents.some((e) => e.kind === "say" && e.room === "radio" && e.sender === "CT1RCCN"));
+
+// LambdaMOO relays into 'radio' -> delivered to LoRa node with <=160B and NO echo loop
+assert.equal(rt2.bridgeInject("radio", "Wizard", "Ola de Aveiro LambdaMOO!", false), 1);
+const mooRelayOut = rt2.popTx(10);
+assert.match(mooRelayOut, /\[MOO\] Wizard says: Ola de Aveiro LambdaMOO!/);
+assert.equal(rt2.popBridgeEvents().length, 0, "injected MOO messages must not re-emit to bridge");
+
+// LambdaMOO queues .smail -> immediately pushed over LoRa
+assert.equal(rt2.bridgeSmail("Wizard", "CT1RCCN", "Mensagem do MOO via smail"), 1);
+assert.match(rt2.popTx(10), /\[SMAIL from MOO:Wizard\] Mensagem do MOO via smail/);
+
+const users = rt2.usersJson();
+assert.equal(users.length, 1);
+assert.equal(users[0].name, "CT1RCCN");
 
 console.log(`NUTS WASM smoke test passed (${wasmBytes.length} byte wasm, ${persistedVfs.size} VFS files persisted)`);
